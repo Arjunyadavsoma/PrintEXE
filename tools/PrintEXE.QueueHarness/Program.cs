@@ -29,12 +29,17 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        // Transient file-lock retry: on an ephemeral runner, Defender's
-        // real-time scan can hold a freshly-created database file for a few
-        // seconds ("being used by another process", run 46160668069). This is
-        // a bounded infrastructure-retry for ONE specific transient message —
-        // never a logic-error retry, and the attempt count is visible.
-        const int maxAttempts = 3;
+        // Transient file-lock retry: run 46167832208 diagnostics PROVED the
+        // holder is a post-write antivirus extended scan — the seed's own
+        // attempt 1 created the 32KB high-entropy SQLCipher DB, the snapshot
+        // header read then hit "being used by another process" at
+        // SafeFileHandle.CreateFile, the lock survived our ClearAllPools and
+        // 12 s, and NO companion process was running. AV scans of high-
+        // entropy binaries on Server runners routinely hold 30-60 s.
+        // Response: BOUNDED exponential backoff (4/8/16/32 s, 5 attempts =
+        // ~70 s worst case) for exactly this transient message class — never
+        // a logic-error retry, attempt count and file state on stderr.
+        const int maxAttempts = 5;
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
             try
@@ -60,11 +65,13 @@ internal static class Program
                 // self-collision), then wait. External holders are identified
                 // by the state surviving our pool cleanup.
                 Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                var db = GetDbPath(GetArg(args, "--data-root") ?? "");
+                var waitMs = 4000 * (int)Math.Pow(2, attempt - 1);   // 4, 8, 16, 32
                 Console.Error.WriteLine($"HARNESS-RETRY: transient file lock (attempt {attempt}/{maxAttempts})" +
-                    $", dbExists={File.Exists(GetDbPath(GetArg(args, "--data-root") ?? ""))}" +
-                    $", dbSize={(File.Exists(GetDbPath(GetArg(args, "--data-root") ?? "")) ? new FileInfo(GetDbPath(GetArg(args, "--data-root") ?? "")).Length : -1)}" +
-                    ", waiting 4 s");
-                Thread.Sleep(4000);
+                    $", dbExists={File.Exists(db)}" +
+                    $", dbSize={(File.Exists(db) ? new FileInfo(db).Length : -1)}" +
+                    $", waiting {waitMs / 1000} s");
+                Thread.Sleep(waitMs);
             }
             catch (Exception ex)
             {
