@@ -55,13 +55,23 @@ internal static class Program
                 ioEx.Message.Contains("being used by another process", StringComparison.OrdinalIgnoreCase)
                 && attempt < maxAttempts)
             {
-                Console.Error.WriteLine($"HARNESS-RETRY: transient file lock (attempt {attempt}/{maxAttempts}), waiting 4 s");
+                // Evidence, not guessing (runs 46157255871..46165451342): report
+                // the on-disk state, clear OUR OWN pooled handles (rules out
+                // self-collision), then wait. External holders are identified
+                // by the state surviving our pool cleanup.
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                Console.Error.WriteLine($"HARNESS-RETRY: transient file lock (attempt {attempt}/{maxAttempts})" +
+                    $", dbExists={File.Exists(GetDbPath(GetArg(args, "--data-root") ?? ""))}" +
+                    $", dbSize={(File.Exists(GetDbPath(GetArg(args, "--data-root") ?? "")) ? new FileInfo(GetDbPath(GetArg(args, "--data-root") ?? "")).Length : -1)}" +
+                    ", waiting 4 s");
                 Thread.Sleep(4000);
             }
             catch (Exception ex)
             {
                 Console.Error.WriteLine("HARNESS-ERROR: " + ex.GetType().Name + ": " +
                     Truncate(ex.Message, 400));
+                Console.Error.WriteLine("HARNESS-STACK: " +
+                    Truncate(ex.StackTrace ?? "(none)", 600));
                 return 2;
             }
         }
@@ -100,6 +110,9 @@ internal static class Program
 
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..max] + "…";
+
+    private static string GetDbPath(string root) =>
+        NewLayout(root).QueueDbPath;
 
     /// <summary>The 16-byte header hex — evidence, never key material.</summary>
     private static string Header16Hex(string dbPath)
