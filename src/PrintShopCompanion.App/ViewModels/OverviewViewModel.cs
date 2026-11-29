@@ -25,11 +25,15 @@ public partial class OverviewViewModel : ObservableObject
     private readonly ShopDataStore _store;
     private readonly INavigationService _nav;
 
-    public OverviewViewModel(IShopBackend backend, ShopDataStore store, INavigationService nav)
+    private readonly IPrintShopBackend _printBackend;
+
+    public OverviewViewModel(IShopBackend backend, ShopDataStore store, INavigationService nav,
+        IPrintShopBackend printBackend)
     {
         _backend = backend;
         _store = store;
         _nav = nav;
+        _printBackend = printBackend;
         _store.PropertyChanged += OnStoreChanged;
     }
 
@@ -78,6 +82,13 @@ public partial class OverviewViewModel : ObservableObject
             if (!_backend.IsAuthenticated) await Task.Delay(2000);
             if (!_backend.IsAuthenticated)
             {
+                // Phase 11 fix (user report 'logged in but not syncing'): a PAIRED
+                // device (device token, no email session) still receives the live
+                // shop snapshot every 15s via SyncEngine's device pull - showing
+                // 'Please sign in to view your dashboard' next to live numbers
+                // made paired shops believe the app was broken. Session-gated
+                // actions keep queueing as pending ops (SyncEngine contract).
+                if (_printBackend.IsAuthenticated) return;
                 ErrorMessage = "Please sign in to view your dashboard.";
                 return;
             }

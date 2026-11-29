@@ -20,12 +20,15 @@ public partial class OrdersViewModel : ObservableObject
     private readonly IShopBackend _backend;
     private readonly INavigationService _nav;
     private readonly ShopDataStore _store;
+    private readonly IPrintShopBackend _printBackend;
 
-    public OrdersViewModel(IShopBackend backend, INavigationService nav, ShopDataStore store)
+    public OrdersViewModel(IShopBackend backend, INavigationService nav, ShopDataStore store,
+        IPrintShopBackend printBackend)
     {
         _backend = backend;
         _nav = nav;
         _store = store;
+        _printBackend = printBackend;
         _store.PropertyChanged += OnStoreChanged;
         ApplyFilter();
     }
@@ -89,6 +92,10 @@ public partial class OrdersViewModel : ObservableObject
         {
             if (!_backend.IsAuthenticated)
             {
+                // Phase 11 fix: paired-device mode - the store is fed by
+                // SyncEngine's device-token snapshot pull every 15s; render
+                // from the store instead of showing a false sign-in error.
+                if (_printBackend.IsAuthenticated) { ApplyFilter(); return; }
                 ErrorMessage = "Please sign in to view orders.";
                 return;
             }
