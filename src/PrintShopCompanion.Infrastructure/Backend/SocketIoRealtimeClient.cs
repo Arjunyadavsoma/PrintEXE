@@ -331,9 +331,9 @@ public sealed class SocketIoRealtimeClient : IDisposable
     public async Task ForceReconnectAsync()
     {
         try { await _socket.DisconnectAsync(); }
-        catch (Exception ex) { _logger.Debug(ex, "ForceReconnect: disconnect failed (continuing)"); }
+        catch (Exception ex) { _logger.LogDebug(ex, "ForceReconnect: disconnect failed (continuing)"); }
         try { await _socket.ConnectAsync(); }
-        catch (Exception ex) { _logger.Debug(ex, "ForceReconnect: connect failed (the reconnect backoff will retry)"); }
+        catch (Exception ex) { _logger.LogDebug(ex, "ForceReconnect: connect failed (the reconnect backoff will retry)"); }
     }
 
     private Uri BuildUri()
