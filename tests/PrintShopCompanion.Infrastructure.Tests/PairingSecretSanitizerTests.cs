@@ -47,10 +47,14 @@ public class PairingSecretSanitizerTests
     }
 
     [Fact]
-    public void Clean_keeps_legal_chars_untouched_and_returns_same_instance()
+    public void Clean_keeps_non_hex_letters_untouched()
     {
-        // Fast path: already-legal input is returned as-is.
-        PairingSecretSanitizer.Clean(ValidToken).Should().BeSameAs(ValidToken);
+        // CI regression guard (v1.0.0 draft): a token format that is NOT
+        // hex-and-dashes must pass through UNCORRUPTED. The first draft
+        // stripped every non-hex character and mangled this exact token.
+        var token = "fresh-device-token-unit-test";
+        PairingSecretSanitizer.Clean(token).Should().Be(token);
+        PairingSecretSanitizer.Clean(token + " \r\n").Should().Be(token);
     }
 
     [Fact]
