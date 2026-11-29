@@ -124,7 +124,15 @@ internal static class Program
     /// <summary>The 16-byte header hex — evidence, never key material.</summary>
     private static string Header16Hex(string dbPath)
     {
-        using var fs = File.OpenRead(dbPath);
+        // Phase 11 ROOT-CAUSE FIX (runs 46160668069..46170287657): File.OpenRead
+        // requests FileShare.Read, which CONFLICTS with the write access held by
+        // the process's own pooled SQLite connections on queue.db -> deterministic
+        // 'being used by another process' sharing violation on every attempt (the
+        // AV-scan hypothesis was wrong: the lock survived 5 backoff attempts and
+        // always reproduced). Read the header with sharing modes that tolerate
+        // the SQLite handle instead.
+        using var fs = new FileStream(dbPath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
         var buf = new byte[16];
         var n = fs.Read(buf, 0, 16);
         if (n != 16) throw new IOException("queue.db too small for a header read");
