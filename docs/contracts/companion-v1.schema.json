@@ -91,7 +91,7 @@
         "deviceName": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 255
+          "maxLength": 120
         },
         "version": {
           "type": "string",
@@ -99,7 +99,7 @@
         },
         "os": {
           "type": "string",
-          "maxLength": 80
+          "maxLength": 40
         },
         "printerName": {
           "type": "string",
@@ -174,7 +174,40 @@
         },
         "os": {
           "type": "string",
-          "maxLength": 80
+          "maxLength": 40
+        },
+        "appVersion": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "capabilities": {
+          "anyOf": [
+            {
+              "maxItems": 50,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 60
+              }
+            },
+            {
+              "type": "string",
+              "maxLength": 2048
+            }
+          ]
+        },
+        "agentName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "printersOnline": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
         }
       }
     },
@@ -454,6 +487,38 @@
       ],
       "additionalProperties": false
     },
+    "failedJob": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        },
+        "fileId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId",
+        "fileId",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
     "printJob": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -500,6 +565,16 @@
               "type": "null"
             }
           ]
+        },
+        "pdfSha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -512,7 +587,8 @@
         "colorMode",
         "duplex",
         "paperSize",
-        "pageRange"
+        "pageRange",
+        "pdfSha256"
       ],
       "additionalProperties": false
     },
@@ -574,62 +650,8 @@
                         "type": "null"
                       }
                     ]
-                  }
-                },
-                "required": [
-                  "jobId",
-                  "fileId",
-                  "orderId",
-                  "filename",
-                  "downloadUrl",
-                  "copies",
-                  "colorMode",
-                  "duplex",
-                  "paperSize",
-                  "pageRange"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "failedJobs": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "jobId": {
-                    "type": "string"
                   },
-                  "fileId": {
-                    "type": "string"
-                  },
-                  "orderId": {
-                    "type": "string"
-                  },
-                  "filename": {
-                    "type": "string"
-                  },
-                  "downloadUrl": {
-                    "type": "string"
-                  },
-                  "copies": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 9007199254740991
-                  },
-                  "colorMode": {
-                    "type": "string",
-                    "enum": [
-                      "bw",
-                      "color"
-                    ]
-                  },
-                  "duplex": {
-                    "type": "boolean"
-                  },
-                  "paperSize": {
-                    "type": "string"
-                  },
-                  "pageRange": {
+                  "pdfSha256": {
                     "anyOf": [
                       {
                         "type": "string"
@@ -650,7 +672,42 @@
                   "colorMode",
                   "duplex",
                   "paperSize",
-                  "pageRange"
+                  "pageRange",
+                  "pdfSha256"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "failedJobs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "jobId": {
+                    "type": "string"
+                  },
+                  "fileId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "jobId",
+                  "fileId",
+                  "code",
+                  "message"
                 ],
                 "additionalProperties": false
               }
@@ -687,23 +744,75 @@
           ]
         },
         "lastError": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string",
+          "maxLength": 500
         },
         "printerName": {
           "type": "string",
           "maxLength": 200
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "ippJobId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 2000
         }
       },
       "required": [
         "status"
       ]
+    },
+    "jobStatusDuplicate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean",
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "jobId": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "applied": {
+              "type": "boolean",
+              "const": false
+            },
+            "idempotent": {
+              "type": "boolean",
+              "const": true
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "jobId",
+            "status",
+            "applied",
+            "idempotent",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "success",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "jobStatusResponse": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -777,6 +886,50 @@
             "data"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "success": {
+              "type": "boolean",
+              "const": true
+            },
+            "data": {
+              "type": "object",
+              "properties": {
+                "jobId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "applied": {
+                  "type": "boolean",
+                  "const": false
+                },
+                "idempotent": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "jobId",
+                "status",
+                "applied",
+                "idempotent",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "success",
+            "data"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -784,14 +937,31 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "deliveryAttemptId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "transferId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
         "checksum": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "fileSize": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "receivedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
         }
-      },
-      "required": [
-        "checksum"
-      ]
+      }
     },
     "jobReceivedResponse": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1108,6 +1278,72 @@
       "path": "/api/v1/sync/status",
       "auth": "device-token",
       "sourceFile": "src/app/api/v1/sync/status/route.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/register",
+      "auth": "jwt owner/staff",
+      "sourceFile": "src/app/api/v1/agents/register/route.ts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/agents/:id",
+      "auth": "jwt owner/staff",
+      "sourceFile": "src/app/api/v1/agents/[id]/route.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/shops/me/agents",
+      "auth": "jwt owner/staff",
+      "sourceFile": "src/app/api/v1/shops/me/agents/route.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/shops/me/jobs",
+      "auth": "jwt owner/staff",
+      "sourceFile": "src/app/api/v1/shops/me/jobs/route.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/shops/me/jobs/:jobId/resolve",
+      "auth": "jwt owner/staff",
+      "sourceFile": "src/app/api/v1/shops/me/jobs/[jobId]/resolve/route.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/devices/register",
+      "auth": "jwt owner/staff",
+      "sourceFile": "src/app/api/v1/devices/register/route.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/shop/printers/sync",
+      "auth": "device-token",
+      "sourceFile": "src/app/api/v1/shop/printers/sync/route.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/jobs/:jobId/claim",
+      "auth": "device-token",
+      "sourceFile": "src/app/api/v1/agents/jobs/[id]/claim/route.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/jobs/:jobId/lease/renew",
+      "auth": "device-token",
+      "sourceFile": "src/app/api/v1/agents/jobs/[id]/lease/renew/route.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/jobs/:jobId/release",
+      "auth": "device-token",
+      "sourceFile": "src/app/api/v1/agents/jobs/[id]/release/route.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/agents/jobs/:jobId/pullback",
+      "auth": "device-token",
+      "sourceFile": "src/app/api/v1/agents/jobs/[id]/pullback/route.ts"
     }
   ],
   "socketEvents": {
@@ -1117,18 +1353,30 @@
       "job.completed",
       "job.failed",
       "job.needs_review",
+      "order:new",
       "order.paid",
       "order.ready",
+      "order.cancelled",
       "agent.heartbeat",
       "agent.revoked",
       "delivery.received",
       "device.command.issued",
       "device.revoked",
       "device.token_rotated",
-      "sync.pushed"
+      "sync.pushed",
+      "queue.updated",
+      "task.claimed",
+      "task.released",
+      "task.priority.changed",
+      "task.held",
+      "task.status",
+      "printer.status",
+      "agent.status"
     ],
     "client": [
-      "auth"
+      "auth",
+      "auth:order",
+      "ping"
     ]
   },
   "examples": {
@@ -1189,7 +1437,18 @@
         "version": "1.0.0",
         "os": "Windows 11"
       },
-      {}
+      {},
+      {
+        "printerName": "Front iPad",
+        "appVersion": "2.3.1",
+        "platform": "android",
+        "capabilities": [
+          "queue.v2",
+          "ipp.lan"
+        ],
+        "agentName": "Front iPad",
+        "printersOnline": 1
+      }
     ],
     "heartbeatResponse": [
       {
@@ -1275,6 +1534,20 @@
         }
       }
     ],
+    "failedJob": [
+      {
+        "jobId": "3d4e5f6a-1111-4222-8333-444455556666",
+        "fileId": null,
+        "code": "DOCUMENT_MISSING",
+        "message": "The document for this job no longer exists. Ask the shop operator to resolve the job."
+      },
+      {
+        "jobId": "4e5f6a70-1111-4222-8333-444455556666",
+        "fileId": "5f6a7081-1111-4222-8333-444455556666",
+        "code": "STORAGE_UNAVAILABLE",
+        "message": "The document store is temporarily unavailable — this job stays queued and will be offered again."
+      }
+    ],
     "printJob": [
       {
         "jobId": "0a0b0c0d-1111-4222-8333-444455556666",
@@ -1286,7 +1559,21 @@
         "colorMode": "bw",
         "duplex": false,
         "paperSize": "a4",
-        "pageRange": null
+        "pageRange": null,
+        "pdfSha256": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"
+      },
+      {
+        "jobId": "0a0b0c0d-2222-4222-8333-444455556666",
+        "fileId": "1b2c3d4e-2222-4222-8333-444455556666",
+        "orderId": "2c3d4e5f-2222-4222-8333-444455556666",
+        "filename": "photo-print.pdf",
+        "downloadUrl": "https://storage.example.com/signed/object?sig=…",
+        "copies": 2,
+        "colorMode": "color",
+        "duplex": true,
+        "paperSize": "a4",
+        "pageRange": "1-3,5",
+        "pdfSha256": null
       }
     ],
     "pendingJobsResponse": [
@@ -1304,10 +1591,18 @@
               "colorMode": "bw",
               "duplex": false,
               "paperSize": "a4",
-              "pageRange": null
+              "pageRange": null,
+              "pdfSha256": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"
             }
           ],
-          "failedJobs": [],
+          "failedJobs": [
+            {
+              "jobId": "3d4e5f6a-1111-4222-8333-444455556666",
+              "fileId": null,
+              "code": "DOCUMENT_MISSING",
+              "message": "The document for this job no longer exists. Ask the shop operator to resolve the job."
+            }
+          ],
           "agentId": "0f0e6d0a-1111-4222-8333-444455556666"
         }
       }
@@ -1323,6 +1618,17 @@
       },
       {
         "status": "needs_review"
+      },
+      {
+        "status": "completed",
+        "attempt": 1
+      },
+      {
+        "status": "failed",
+        "lastError": "Spooler confirmation timed out after 5 minutes",
+        "attempt": 2,
+        "detail": "SpoolerOutcomeTracker never saw spooler job 4242",
+        "ippJobId": "4242"
       }
     ],
     "jobStatusResponse": [
@@ -1341,11 +1647,27 @@
           "skipped": true,
           "reason": "job is 'printing' — not in 'queued' state"
         }
+      },
+      {
+        "success": true,
+        "data": {
+          "jobId": "0a0b0c0d-1111-4222-8333-444455556666",
+          "status": "completed",
+          "applied": false,
+          "idempotent": true,
+          "reason": "duplicate (taskId, attempt, status) report — already applied"
+        }
       }
     ],
     "jobReceivedRequest": [
       {
-        "checksum": "sha256-abc123def456"
+        "checksum": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"
+      },
+      {
+        "deliveryAttemptId": "6a708192-1111-4222-8333-444455556666",
+        "checksum": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8",
+        "fileSize": 123456,
+        "receivedAt": "2026-11-20T13:00:00.000Z"
       }
     ],
     "jobReceivedResponse": [
