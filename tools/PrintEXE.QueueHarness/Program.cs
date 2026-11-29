@@ -259,9 +259,17 @@ internal static class Program
         // 3. Genuine decryption + job-state comparison through the app classes.
         var queue = NewQueue(root);
         var jobs = queue.ListAsync().GetAwaiter().GetResult().ToList();
+        // Phase 11 fix: JsonElement.GetProperty THROWS on a missing key - the
+        // previous 'GetProperty(...) ?? GetProperty(...)' fallbacks never ran
+        // (the seed writes 'JobId'/'status'; the 'Status' probe threw
+        // KeyNotFoundException before the 'status' fallback was evaluated,
+        // killing every verify run: 46208206657). Use TryGetProperty chains.
         var expectedJobs = expected.GetProperty("jobs").EnumerateArray()
-            .Select(j => (id: j.GetProperty("JobId").GetString() ?? j.GetProperty("jobId").GetString(),
-                          status: (j.GetProperty("Status").GetString() ?? j.GetProperty("status").GetString())))
+            .Select(j => (
+                id: j.TryGetProperty("JobId", out var idUp) ? idUp.GetString()
+                    : j.TryGetProperty("jobId", out var idLo) ? idLo.GetString() : null,
+                status: j.TryGetProperty("Status", out var stUp) ? stUp.GetString()
+                    : j.TryGetProperty("status", out var stLo) ? stLo.GetString() : null))
             .ToList();
         if (jobs.Count != expectedJobs.Count) failures.Add($"job count changed: {expectedJobs.Count} -> {jobs.Count} (duplicates or loss?)");
         foreach (var (id, status) in expectedJobs)
