@@ -295,8 +295,17 @@ internal static class Program
         string integrity;
         {
             var password = NewKeyStore(root).GetKeyForConnectionString();
-            using var conn = new Microsoft.Data.Sqlite.SqliteConnection(
-                $"Data Source={dbPath};Password={password};Pooling=false");
+            // Phase 11 fix: the SQLCipher key is x'<64 hex chars>' - the single
+            // quotes break a hand-concatenated connection string (run 46210600352:
+            // ArgumentException at index 85, exactly the password position). The
+            // production queue composes via SqliteConnectionStringBuilder, which
+            // escapes the value - do the same here.
+            var connBuilder = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = dbPath,
+                Password = password,
+            };
+            using var conn = new Microsoft.Data.Sqlite.SqliteConnection(connBuilder.ToString());
             conn.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "PRAGMA integrity_check;";
@@ -331,8 +340,13 @@ internal static class Program
         if (!File.Exists(dbPath)) throw new InvalidOperationException("queue.db missing");
 
         var password = NewKeyStore(root).GetKeyForConnectionString();
-        using var conn = new Microsoft.Data.Sqlite.SqliteConnection(
-            $"Data Source={dbPath};Password={password};Pooling=false");
+        // Phase 11 fix: builder-composed connection string (see RunVerify).
+        var connBuilder = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Password = password,
+        };
+        using var conn = new Microsoft.Data.Sqlite.SqliteConnection(connBuilder.ToString());
         conn.Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "PRAGMA integrity_check;";
