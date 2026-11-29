@@ -1362,6 +1362,8 @@
       "delivery.received",
       "device.command.issued",
       "device.revoked",
+      "device.disabled",
+      "device.enabled",
       "device.token_rotated",
       "sync.pushed",
       "queue.updated",

@@ -46,6 +46,23 @@ public sealed class SocketIoRealtimeClient : IDisposable
     public event Action? Revoked;
 
     /// <summary>
+    /// Integration program Phase 2 — raised when a token-authenticated call
+    /// made on this client's behalf was rejected with 401 (credential dead:
+    /// revoked or unknown). Raised from the Socket.IO auth-refresh path and
+    /// the REST fallback poller; App.xaml.cs routes it to the circuit
+    /// breaker (stop everything, clear credential, return to Login).
+    /// </summary>
+    public event Action? CredentialRejected;
+
+    /// <summary>
+    /// Integration program Phase 2 — raised when a token-authenticated call
+    /// was rejected with 403 DEVICE_DISABLED (the shopkeeper suspended this
+    /// device). The credential is kept; App.xaml.cs stops cloud activity and
+    /// starts the slow re-enable recovery watch.
+    /// </summary>
+    public event Action? DeviceDisabled;
+
+    /// <summary>
     /// v1 contract §12 — raised when the server emits <c>device.command.issued</c>
     /// <c>{commandId, agentId, commandType}</c>. The companion responds by
     /// polling <c>GET /companion/commands</c> immediately (rather than waiting
@@ -97,6 +114,11 @@ public sealed class SocketIoRealtimeClient : IDisposable
         // THIS class's event — App.xaml.cs subscribes to the realtime client,
         // so REST-delivered jobs never bumped the queue UI revision.
         _poller.JobDelivered += record => JobDelivered?.Invoke(record);
+        // Phase 2: surface 401/403 rejections from the REST poll loop through
+        // this class's events so App.xaml.cs can trip the circuit breaker
+        // instead of the poller retrying forever.
+        _poller.CredentialRejected += () => CredentialRejected?.Invoke();
+        _poller.DeviceDisabled += () => DeviceDisabled?.Invoke();
 
         // Auth handshake responses
         _socket.On("auth-ok", response =>
@@ -108,7 +130,11 @@ public sealed class SocketIoRealtimeClient : IDisposable
         {
             _logger.LogWarning("Socket.IO auth-error — JWT may be expired, refreshing");
             // The JWT is short-lived (15 min). On auth-error we re-exchange
-            // the device token for a fresh JWT and reconnect.
+            // the device token for a fresh JWT and reconnect. NOTE (integration
+            // program Phase 2): after a server-side revocation the relay BARS
+            // re-authentication and kicks the socket — the exchange below then
+            // surfaces the real 401/403 so the circuit breaker can stop the
+            // loops instead of silently retrying forever.
             try
             {
                 _currentJwt = await _backend.ExchangeDeviceTokenForJwtAsync();
@@ -116,9 +142,36 @@ public sealed class SocketIoRealtimeClient : IDisposable
                 await _socket.DisconnectAsync();
                 await _socket.ConnectAsync();
             }
+            catch (DeviceTokenRejectedException)
+            {
+                _logger.LogError("Device credential REJECTED during JWT refresh — raising circuit-breaker signal");
+                CredentialRejected?.Invoke();
+            }
+            catch (DeviceDisabledException)
+            {
+                _logger.LogWarning("Device DISABLED during JWT refresh — raising disabled signal");
+                DeviceDisabled?.Invoke();
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "JWT refresh failed — falling back to polling");
+            }
+        });
+
+        // Phase 2: the relay disconnects us server-side on revoke/disable
+        // (device.kicked, emitted with the reason before the disconnect).
+        // Log the reason; the reconnect + auth-error path above then surfaces
+        // the underlying 401/403 through the circuit breaker.
+        _socket.On("device.kicked", ev =>
+        {
+            try
+            {
+                var reason = ev.GetValue<ServerKickPayload>()?.Reason ?? "(no reason)";
+                _logger.LogWarning("Disconnected by the server (device.kicked — reason: {Reason})", reason);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "device.kicked handler failed");
             }
         });
 
@@ -399,6 +452,13 @@ internal sealed class DeviceRevokedPayload
     public string? AgentId { get; set; }
 }
 
+/// <summary>Wire payload of the relay's server-side kick (`device.kicked`).</summary>
+internal sealed class ServerKickPayload
+{
+    [System.Text.Json.Serialization.JsonPropertyName("reason")]
+    public string? Reason { get; set; }
+}
+
 /// <summary>
 /// REST job-delivery poll. Per the integration guide section 5.1, PrintEXE
 /// polls GET /agents/jobs/pending and claims the first job it can.
@@ -421,6 +481,15 @@ public sealed class HttpFallbackPoller : IDisposable
     private Func<bool>? _isRealtimeConnected;
 
     public event Action<PrintJobRecord>? JobDelivered;
+
+    /// <summary>Phase 2 — 401 from the poll loop: the credential is dead.
+    /// The loop stops itself; App routes this to the circuit breaker.</summary>
+    public event Action? CredentialRejected;
+
+    /// <summary>Phase 2 — 403 DEVICE_DISABLED from the poll loop. The loop
+    /// stops itself; App starts the re-enable recovery watch.</summary>
+    public event Action? DeviceDisabled;
+
     public bool IsRunning => _loop is { IsCompleted: false };
 
     public HttpFallbackPoller(IPrintShopBackend backend, IJobQueue queue, ILogger<HttpFallbackPoller> logger)
@@ -476,6 +545,18 @@ public sealed class HttpFallbackPoller : IDisposable
                         JobDelivered?.Invoke(queued);
                     }
                 }
+            }
+            catch (DeviceTokenRejectedException ex)
+            {
+                _logger.LogWarning(ex, "Device credential REJECTED while polling — stopping the poll loop (circuit breaker)");
+                CredentialRejected?.Invoke();
+                break;
+            }
+            catch (DeviceDisabledException ex)
+            {
+                _logger.LogWarning(ex, "Device DISABLED while polling — pausing the poll loop until re-enabled");
+                DeviceDisabled?.Invoke();
+                break;
             }
             catch (Exception ex)
             {

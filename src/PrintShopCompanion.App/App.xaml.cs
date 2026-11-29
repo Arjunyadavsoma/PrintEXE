@@ -781,8 +781,8 @@ public partial class App : Application
         try
         {
             var realtime = _host.Services.GetRequiredService<SocketIoRealtimeClient>();
+            _realtimeClient = realtime;
             var poller = _host.Services.GetRequiredService<CommandPoller>();
-            var backendOpts = _host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<BackendOptions>>();
 
             // Phase F (brief §A) — restart recovery. BEFORE the first tick,
             // recover any commands interrupted by the previous process crash:
@@ -866,66 +866,97 @@ public partial class App : Application
                 });
             };
 
-            // Start the realtime client (connects + emits `auth {token}`).
-            try
-            {
-                await realtime.StartAsync(_appCts.Token);
-                Log.Information("Socket.IO realtime client started");
-            }
-            catch (Exception ex)
-            {
-                Log.Warning(ex, "Realtime client start failed (non-fatal — REST polling fallback will keep the device online)");
-            }
+            // Phase 2 (integration program): the socket client + REST poller
+            // surface 401/403 rejections themselves (auth refresh after a
+            // server-side kick, poll loop) — route them to the same breakers
+            // so a revoked/disabled device stops ALL cloud activity, not just
+            // the two timers.
+            realtime.CredentialRejected += () => HandleDeviceCredentialRejected(
+                new DeviceTokenRejectedException("Device token rejected by the backend (Socket.IO auth refresh / REST poll)"), "socket");
+            realtime.DeviceDisabled += () => HandleDeviceDisabled(
+                new DeviceDisabledException("Device disabled by the shop administrator (Socket.IO auth refresh / REST poll)"), "socket");
 
-            // v1 contract §4: heartbeat every 15s. The server marks the device
-            // offline after 30s without a heartbeat. Use a periodic timer (not
-            // Task.Delay) so shutdown cancels it promptly.
-            var heartbeatInterval = backendOpts.CurrentValue.HeartbeatInterval;
-            if (heartbeatInterval <= TimeSpan.Zero) heartbeatInterval = TimeSpan.FromSeconds(15);
-            var backend = _host.Services.GetRequiredService<IPrintShopBackend>();
-            _heartbeatTimer = new System.Threading.Timer(
-                async _ =>
-                {
-                    try { await backend.HeartbeatAsync(_appCts.Token); }
-                    catch (OperationCanceledException) { }
-                    // v0.7.18 circuit breaker: a 401 mid-session (token revoked /
-                    // DB reset) can NEVER succeed on retry. Previously this was a
-                    // generic catch-and-debug-log, so the timer kept firing every
-                    // 15s forever — the field log showed 401 spam every few
-                    // seconds. Trip the breaker: stop timers, clear credential,
-                    // return to the pairing state.
-                    catch (DeviceTokenRejectedException ex) { HandleDeviceCredentialRejected(ex, "heartbeat"); }
-                    catch (DeviceDisabledException ex) { HandleDeviceDisabled(ex, "heartbeat"); }
-                    catch (Exception ex) { Log.Debug(ex, "Heartbeat tick failed (will retry)"); }
-                },
-                null,
-                dueTime: TimeSpan.Zero,                       // send one immediately on connect
-                period: heartbeatInterval);
-            Log.Information("Heartbeat timer started (interval={Interval}s)", (int)heartbeatInterval.TotalSeconds);
-
-            // v1 contract §6 + §13: poll commands every PollFallbackInterval (2-3s).
-            // The poller's TickOnceAsync is serialized so the realtime CommandIssued
-            // event + this timer don't overlap.
-            var pollInterval = backendOpts.CurrentValue.PollFallbackInterval;
-            if (pollInterval <= TimeSpan.Zero) pollInterval = TimeSpan.FromSeconds(3);
-            _commandPollTimer = new System.Threading.Timer(
-                async _ =>
-                {
-                    try { await poller.TickOnceAsync(_appCts.Token); }
-                    catch (OperationCanceledException) { }
-                    catch (DeviceTokenRejectedException ex) { HandleDeviceCredentialRejected(ex, "command poll"); }
-                    catch (DeviceDisabledException ex) { HandleDeviceDisabled(ex, "command poll"); }
-                    catch (Exception ex) { Log.Debug(ex, "Command poll tick failed (will retry)"); }
-                },
-                null,
-                dueTime: TimeSpan.FromSeconds(1),           // first poll 1s after connect
-                period: pollInterval);
-            Log.Information("Command poll timer started (interval={Interval}s)", (int)pollInterval.TotalSeconds);
+            await StartCloudRuntimeAsync();
         }
         catch (Exception ex)
         {
             Log.Warning(ex, "StartCloudConnectionAsync failed (non-fatal — local queue still operates)");
         }
+    }
+
+    /// <summary>
+    /// Phase 2 (integration program): (re)start the runtime cloud activities —
+    /// realtime client, heartbeat timer, command-poll timer. Called once at
+    /// startup and AGAIN after a disabled device is re-enabled (the recovery
+    /// watch detected a successful heartbeat). Idempotent: leftover timers
+    /// are disposed first; event wiring happens exactly once in
+    /// StartCloudConnectionAsync.
+    /// </summary>
+    private async Task StartCloudRuntimeAsync()
+    {
+        var realtime = _realtimeClient ?? _host!.Services.GetRequiredService<SocketIoRealtimeClient>();
+        var poller = _host!.Services.GetRequiredService<CommandPoller>();
+        var backendOpts = _host.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<BackendOptions>>();
+
+        // Idempotent restart: dispose any leftover timers from a previous run
+        // (e.g. the disabled-recovery pause) before recreating them.
+        DisposeCloudTimers();
+
+        // Start the realtime client (connects + emits `auth {token}`).
+        try
+        {
+            await realtime.StartAsync(_appCts.Token);
+            Log.Information("Socket.IO realtime client started");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Realtime client start failed (non-fatal — REST polling fallback will keep the device online)");
+        }
+
+        // v1 contract §4: heartbeat every 15s. The server marks the device
+        // offline after 30s without a heartbeat. Use a periodic timer (not
+        // Task.Delay) so shutdown cancels it promptly.
+        var heartbeatInterval = backendOpts.CurrentValue.HeartbeatInterval;
+        if (heartbeatInterval <= TimeSpan.Zero) heartbeatInterval = TimeSpan.FromSeconds(15);
+        var backend = _host.Services.GetRequiredService<IPrintShopBackend>();
+        _heartbeatTimer = new System.Threading.Timer(
+            async _ =>
+            {
+                try { await backend.HeartbeatAsync(_appCts.Token); }
+                catch (OperationCanceledException) { }
+                // v0.7.18 circuit breaker: a 401 mid-session (token revoked /
+                // DB reset) can NEVER succeed on retry. Previously this was a
+                // generic catch-and-debug-log, so the timer kept firing every
+                // 15s forever — the field log showed 401 spam every few
+                // seconds. Trip the breaker: stop timers, clear credential,
+                // return to the pairing state.
+                catch (DeviceTokenRejectedException ex) { HandleDeviceCredentialRejected(ex, "heartbeat"); }
+                catch (DeviceDisabledException ex) { HandleDeviceDisabled(ex, "heartbeat"); }
+                catch (Exception ex) { Log.Debug(ex, "Heartbeat tick failed (will retry)"); }
+            },
+            null,
+            dueTime: TimeSpan.Zero,                       // send one immediately on connect
+            period: heartbeatInterval);
+        Log.Information("Heartbeat timer started (interval={Interval}s)", (int)heartbeatInterval.TotalSeconds);
+
+        // v1 contract §6 + §13: poll commands every PollFallbackInterval (2-3s).
+        // The poller's TickOnceAsync is serialized so the realtime CommandIssued
+        // event + this timer don't overlap.
+        var pollInterval = backendOpts.CurrentValue.PollFallbackInterval;
+        if (pollInterval <= TimeSpan.Zero) pollInterval = TimeSpan.FromSeconds(3);
+        _commandPollTimer = new System.Threading.Timer(
+            async _ =>
+            {
+                try { await poller.TickOnceAsync(_appCts.Token); }
+                catch (OperationCanceledException) { }
+                catch (DeviceTokenRejectedException ex) { HandleDeviceCredentialRejected(ex, "command poll"); }
+                catch (DeviceDisabledException ex) { HandleDeviceDisabled(ex, "command poll"); }
+                catch (Exception ex) { Log.Debug(ex, "Command poll tick failed (will retry)"); }
+            },
+            null,
+            dueTime: TimeSpan.FromSeconds(1),           // first poll 1s after connect
+            period: pollInterval);
+        Log.Information("Command poll timer started (interval={Interval}s)", (int)pollInterval.TotalSeconds);
     }
 
     /// <summary>
@@ -974,6 +1005,14 @@ public partial class App : Application
     /// must fire once, not once per tick.
     /// </summary>
     private int _credentialRejectionHandled;
+
+    /// <summary>Phase 2 (integration program): the app-level realtime client —
+    /// stopped by the circuit breakers, restarted on device re-enable.</summary>
+    private SocketIoRealtimeClient? _realtimeClient;
+
+    /// <summary>Phase 2: slow 60s probe while the device is disabled — resumes
+    /// the full cloud connection on the first successful heartbeat.</summary>
+    private System.Threading.Timer? _disabledRecoveryTimer;
 
     /// <summary>
     /// v0.7.18 self-heal ("sync always"): the saved device token was rejected
@@ -1146,7 +1185,7 @@ public partial class App : Application
             "Device credential REJECTED by backend ({Source}) — circuit breaker: stopping heartbeat + command poll, clearing credential, returning to pairing state",
             source);
 
-        DisposeCloudTimers();
+        _ = StopCloudActivityAsync();
 
         _ = Task.Run(async () =>
         {
@@ -1187,7 +1226,12 @@ public partial class App : Application
             "Device DISABLED by the shop administrator ({Source}) — stopping heartbeat + command poll. The credential is kept; ask the shopkeeper to re-enable this device from /shop/devices.",
             source);
 
-        DisposeCloudTimers();
+        _ = StopCloudActivityAsync();
+
+        // Phase 2 (integration program): probe once a minute until the
+        // shopkeeper re-enables the device, then resume the full cloud
+        // connection automatically (no restart / re-login needed).
+        StartDisabledRecoveryWatch();
 
         try
         {
@@ -1204,13 +1248,92 @@ public partial class App : Application
         catch { /* shutting down */ }
     }
 
-    /// <summary>v0.7.18: shared timer disposal for the circuit breaker + OnExit.</summary>
+    /// <summary>v0.7.18 / Phase 2: dispose the cloud timers (heartbeat,
+    /// command poll) and the disabled-recovery watch. Does NOT touch the
+    /// realtime client — call <see cref="StopCloudActivityAsync"/> for the
+    /// full stop (breakers + OnExit) or <see cref="StartCloudRuntimeAsync"/>
+    /// for a timers-only reset before a restart.</summary>
     private void DisposeCloudTimers()
     {
         try { _heartbeatTimer?.Dispose(); } catch { }
         _heartbeatTimer = null;
         try { _commandPollTimer?.Dispose(); } catch { }
         _commandPollTimer = null;
+        try { _disabledRecoveryTimer?.Dispose(); } catch { }
+        _disabledRecoveryTimer = null;
+    }
+
+    /// <summary>Phase 2 (integration program): stop ALL cloud activity — the
+    /// timers AND the realtime client (socket + REST job poller). Used by both
+    /// circuit breakers. A revoked/disabled device must stop LISTENING too, or
+    /// the socket's infinite reconnect + the 2s poller keep hammering the
+    /// backend with 401/403s forever.</summary>
+    private async Task StopCloudActivityAsync()
+    {
+        DisposeCloudTimers();
+        await StopRealtimeClientSafeAsync();
+    }
+
+    private async Task StopRealtimeClientSafeAsync()
+    {
+        try
+        {
+            if (_realtimeClient is not null)
+            {
+                await _realtimeClient.StopAsync();
+                Log.Information("Realtime client stopped (socket + REST job poller)");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug(ex, "Realtime client stop failed (non-fatal)");
+        }
+    }
+
+    /// <summary>
+    /// Phase 2 (integration program): while disabled, probe the backend with
+    /// a heartbeat once a minute. The moment it succeeds, the shopkeeper has
+    /// re-enabled the device — resume the full cloud connection (realtime +
+    /// timers). A 401 during the watch escalates to the full
+    /// credential-rejected breaker (revoked while paused).
+    /// </summary>
+    private void StartDisabledRecoveryWatch()
+    {
+        try { _disabledRecoveryTimer?.Dispose(); } catch { }
+        _disabledRecoveryTimer = new System.Threading.Timer(
+            async _ =>
+            {
+                try
+                {
+                    if (_host is null) return;
+                    var backend = _host.Services.GetRequiredService<IPrintShopBackend>();
+                    await backend.HeartbeatAsync(_appCts.Token);
+                    Log.Information("Device re-enabled by the shopkeeper — resuming cloud connection");
+                    try { _disabledRecoveryTimer?.Dispose(); } catch { }
+                    _disabledRecoveryTimer = null;
+                    // Re-arm the breaker for the resumed session, then restart
+                    // realtime + timers. (HandleDeviceDisabled can trip again.)
+                    _credentialRejectionHandled = 0;
+                    await StartCloudRuntimeAsync();
+                }
+                catch (OperationCanceledException) { }
+                catch (DeviceDisabledException)
+                {
+                    // Still disabled — keep waiting (one probe/min, no 403 spam).
+                }
+                catch (DeviceTokenRejectedException ex)
+                {
+                    HandleDeviceCredentialRejected(ex, "disabled-recovery heartbeat");
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug(ex, "Disabled-recovery heartbeat failed (will retry in 60s)");
+                }
+            },
+            null,
+            dueTime: TimeSpan.FromSeconds(60),
+            period: TimeSpan.FromSeconds(60));
+        Log.Information("Disabled-recovery watch started (heartbeat probe every 60s until the device is re-enabled)");
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -1224,10 +1347,13 @@ public partial class App : Application
         // 2. Signal ALL background work to stop
         try { _appCts?.Cancel(); Log.Information("Cancellation requested"); } catch { }
 
-        // 2b. Dispose the v1 cloud-connection timers (heartbeat + command poll).
+        // 2b. Dispose the v1 cloud-connection timers (heartbeat + command
+        //     poll) and stop the realtime client (socket + REST job poller).
         // Disposing after Cancel so an in-flight tick doesn't fire after dispose.
         try { _heartbeatTimer?.Dispose(); _heartbeatTimer = null; } catch { }
         try { _commandPollTimer?.Dispose(); _commandPollTimer = null; } catch { }
+        try { _disabledRecoveryTimer?.Dispose(); _disabledRecoveryTimer = null; } catch { }
+        try { _realtimeClient?.StopAsync().Wait(TimeSpan.FromSeconds(2)); } catch { }
 
         // 3. Wait for the background startup task + update check task with a
         //    BOUNDED total shutdown of 5 seconds. We don't want a hung task

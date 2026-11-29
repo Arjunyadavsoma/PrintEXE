@@ -39,3 +39,12 @@ deserializes the artifact's example sets into our client DTOs and asserts the
 three status-route shapes (applied / skipped / duplicate). Breaks in our
 Windows CI the moment the SaaS regenerates the artifact with an incompatible
 wire change.
+
+## Phase 2 addendum (same day — device lifecycle events)
+
+The artifact was regenerated once more with two additional socket events:
+`device.disabled` and `device.enabled` (payload `{ agentId, deviceName,
+isEnabled }`, published by `PATCH /api/v1/shops/me/devices/:id` when
+`isEnabled` changes). The relay KICKS the disabled agent's socket and bars
+re-authentication until `device.enabled`; PrintEXE stops all cloud activity
+via its circuit breakers and auto-resumes when the device is re-enabled.
