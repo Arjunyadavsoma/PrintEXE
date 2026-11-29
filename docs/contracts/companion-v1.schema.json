@@ -1002,6 +1002,220 @@
       ],
       "additionalProperties": false
     },
+    "claimResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean",
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string"
+            },
+            "leaseExpiresAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            },
+            "signedFileUrl": {
+              "type": "string"
+            },
+            "taskDetails": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "copies": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "colorMode": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "paperSize": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "duplex": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "taskPdfStorageKey": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "copies",
+                "colorMode",
+                "paperSize",
+                "duplex",
+                "taskPdfStorageKey"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "taskId",
+            "leaseExpiresAt",
+            "signedFileUrl",
+            "taskDetails"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "success",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "leaseRenewResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean",
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "leaseExpiresAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+            }
+          },
+          "required": [
+            "leaseExpiresAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "success",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "releaseResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean",
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "released": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "released"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "success",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "pullbackResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean",
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string"
+            },
+            "commandId": {
+              "type": "string"
+            },
+            "addressedTo": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "idempotentReplay": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "taskId",
+            "commandId",
+            "addressedTo",
+            "status",
+            "idempotentReplay"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "success",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "agentTokenResponse": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1325,25 +1539,29 @@
       "method": "POST",
       "path": "/api/v1/agents/jobs/:jobId/claim",
       "auth": "device-token",
-      "sourceFile": "src/app/api/v1/agents/jobs/[id]/claim/route.ts"
+      "sourceFile": "src/app/api/v1/agents/jobs/[id]/claim/route.ts",
+      "responseSchema": "claimResponse"
     },
     {
       "method": "POST",
       "path": "/api/v1/agents/jobs/:jobId/lease/renew",
       "auth": "device-token",
-      "sourceFile": "src/app/api/v1/agents/jobs/[id]/lease/renew/route.ts"
+      "sourceFile": "src/app/api/v1/agents/jobs/[id]/lease/renew/route.ts",
+      "responseSchema": "leaseRenewResponse"
     },
     {
       "method": "POST",
       "path": "/api/v1/agents/jobs/:jobId/release",
       "auth": "device-token",
-      "sourceFile": "src/app/api/v1/agents/jobs/[id]/release/route.ts"
+      "sourceFile": "src/app/api/v1/agents/jobs/[id]/release/route.ts",
+      "responseSchema": "releaseResponse"
     },
     {
       "method": "POST",
       "path": "/api/v1/agents/jobs/:jobId/pullback",
       "auth": "device-token",
-      "sourceFile": "src/app/api/v1/agents/jobs/[id]/pullback/route.ts"
+      "sourceFile": "src/app/api/v1/agents/jobs/[id]/pullback/route.ts",
+      "responseSchema": "pullbackResponse"
     }
   ],
   "socketEvents": {
@@ -1689,6 +1907,68 @@
           "jobId": "0a0b0c0d-1111-4222-8333-444455556666",
           "received": true,
           "cleanupScheduled": false
+        }
+      }
+    ],
+    "claimResponse": [
+      {
+        "success": true,
+        "data": {
+          "taskId": "0a0b0c0d-1111-4222-8333-444455556666",
+          "leaseExpiresAt": "2026-11-20T13:01:00.000Z",
+          "signedFileUrl": "https://storage.example.com/signed/tasks/object?sig=…",
+          "taskDetails": {
+            "kind": "color_set",
+            "copies": 1,
+            "colorMode": "color",
+            "paperSize": "a4",
+            "duplex": true,
+            "taskPdfStorageKey": "shops/8476e148/orders/2c3d4e5f/tasks/1b2c3d4e_color_set.pdf"
+          }
+        }
+      },
+      {
+        "success": true,
+        "data": {
+          "taskId": "0a0b0c0d-2222-4222-8333-444455556666",
+          "leaseExpiresAt": "2026-11-20T13:01:00.000Z",
+          "signedFileUrl": "",
+          "taskDetails": {
+            "kind": null,
+            "copies": null,
+            "colorMode": null,
+            "paperSize": null,
+            "duplex": null,
+            "taskPdfStorageKey": null
+          }
+        }
+      }
+    ],
+    "leaseRenewResponse": [
+      {
+        "success": true,
+        "data": {
+          "leaseExpiresAt": "2026-11-20T13:02:00.000Z"
+        }
+      }
+    ],
+    "releaseResponse": [
+      {
+        "success": true,
+        "data": {
+          "released": true
+        }
+      }
+    ],
+    "pullbackResponse": [
+      {
+        "success": true,
+        "data": {
+          "taskId": "0a0b0c0d-1111-4222-8333-444455556666",
+          "commandId": "7a8b9c0d-1111-4222-8333-444455556666",
+          "addressedTo": "0f0e6d0a-1111-4222-8333-444455556666",
+          "status": "requested",
+          "idempotentReplay": false
         }
       }
     ],
