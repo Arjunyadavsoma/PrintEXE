@@ -33,7 +33,10 @@ public static class PairingInputClassifier
     /// </summary>
     public static PairingInputKind Classify(string input)
     {
-        var t = (input ?? "").Trim();
+        // v1.0.0: sanitize FIRST — a valid code wrapped with copy noise
+        // (mid-string newline, zero-width chars, BOM) must still classify
+        // as a ticket, not fall through to the device-token path.
+        var t = PairingSecretSanitizer.Clean(input);
         if (t.Length == 64 && t.All(c => HexChars.Contains(c)))
             return PairingInputKind.PairingTicket;
         return PairingInputKind.DeviceToken;

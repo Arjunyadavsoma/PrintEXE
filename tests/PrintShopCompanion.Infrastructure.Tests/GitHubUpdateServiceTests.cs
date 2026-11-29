@@ -308,6 +308,100 @@ public class GitHubUpdateServiceTests
             "UpToDate", "Failed"
         });
     }
+
+    /// <summary>
+    /// v1.0.0 regression gate for the "Update failed: Cannot access a closed
+    /// file." dialog (field report 2026-11-29). The old download code read
+    /// fs.Length AFTER the CryptoStream's disposal closed the underlying
+    /// FileStream — ObjectDisposedException("Cannot access a closed file.")
+    /// on EVERY update install, so users were stranded on old builds and
+    /// could never receive fixes. This test runs the real download+verify+
+    /// extract seam against an in-memory HTTP stub serving a genuine ZIP and
+    /// its correct SHA-256 digest: it must complete without throwing.
+    /// </summary>
+    [Fact]
+    public async Task DownloadAndExtract_completes_without_the_closed_file_crash()
+    {
+        // Build a genuine (tiny) portable ZIP: one entry, known bytes.
+        var payload = "new app binary contents"u8.ToArray();
+        byte[] zipBytes;
+        using (var ms = new MemoryStream())
+        {
+            using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var entry = zip.CreateEntry("PrintShopCompanion.exe");
+                using (var es = entry.Open())
+                    es.Write(payload, 0, payload.Length);
+            }
+            zipBytes = ms.ToArray();
+        }
+        var sha = Convert.ToHexString(SHA256.HashData(zipBytes)).ToLowerInvariant();
+
+        var handler = new TwoRouteStubHandler(
+            releasesJson: $$"""
+            {
+                "tag_name": "v99.0.0",
+                "name": "PrintEXE v99.0.0",
+                "assets": [
+                    {
+                        "name": "PrintShopCompanion-portable.zip",
+                        "browser_download_url": "http://testhost/asset.zip",
+                        "size": {{zipBytes.Length}},
+                        "digest": "sha256:{{sha}}"
+                    }
+                ]
+            }
+            """,
+            zipBytes: zipBytes);
+        var svc = new GitHubUpdateService(new HttpClient(handler), NullLogger<GitHubUpdateService>.Instance);
+
+        var newer = await svc.CheckForUpdatesAsync();
+        newer.Should().BeTrue("v99.0.0 is newer than the test assembly's version");
+
+        // The v1.0.0 fix: the size is read via FileInfo, NOT the disposed
+        // FileStream. On the old code this exact call threw
+        // ObjectDisposedException("Cannot access a closed file.").
+        var (tempDir, extractDir) = await svc.DownloadAndExtractUpdateAsync(
+            progress: null, ct: CancellationToken.None);
+
+        Directory.EnumerateFileSystemEntries(extractDir).Should().NotBeEmpty("the ZIP must extract");
+        File.Exists(Path.Combine(extractDir, "PrintShopCompanion.exe")).Should().BeTrue();
+        try { Directory.Delete(tempDir, true); } catch { }
+    }
+
+    /// <summary>Serves the releases JSON for the API call and the ZIP bytes for the asset call.</summary>
+    private sealed class TwoRouteStubHandler : HttpMessageHandler
+    {
+        private readonly string _releasesJson;
+        private readonly byte[] _zipBytes;
+
+        public TwoRouteStubHandler(string releasesJson, byte[] zipBytes)
+        {
+            _releasesJson = releasesJson;
+            _zipBytes = zipBytes;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            HttpResponseMessage resp;
+            if (request.RequestUri!.AbsolutePath.EndsWith("/asset.zip"))
+            {
+                resp = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(_zipBytes)
+                };
+            }
+            else
+            {
+                resp = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(_releasesJson, Encoding.UTF8, "application/json")
+                };
+            }
+            return Task.FromResult(resp);
+        }
+    }
 }
 
 /// <summary>

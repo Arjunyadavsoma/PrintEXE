@@ -134,7 +134,9 @@ public partial class LoginViewModel : ObservableObject
         // v0.7.21 (reverse route): a 73-char uuid-uuid DEVICE TOKEN pasted into
         // this (ticket) field would fail the local 64-hex check with a confusing
         // "must be 64 hex characters" error. Send it to the paste-token flow.
-        var trimmedCode = PairingTicket.Trim();
+        // v1.0.0: sanitize FIRST (mid-string newlines from copying a wrapped
+        // code are the #1 field failure).
+        var trimmedCode = PairingSecretSanitizer.Clean(PairingTicket);
         if (trimmedCode.Length == 73 && trimmedCode.Count(c => c == '-') == 4 &&
             trimmedCode.All(c => c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
         {
@@ -206,7 +208,7 @@ public partial class LoginViewModel : ObservableObject
         // as a Bearer credential -> guaranteed 401 "Unknown device token",
         // surfaced as the cryptic "Device token validation failed". Route the
         // paste to the ticket flow it actually belongs to.
-        var trimmedSecret = DeviceToken.Trim();
+        var trimmedSecret = PairingSecretSanitizer.Clean(DeviceToken);
         if (PairingInputClassifier.Classify(trimmedSecret) == PairingInputKind.PairingTicket)
         {
             DeviceToken = "";

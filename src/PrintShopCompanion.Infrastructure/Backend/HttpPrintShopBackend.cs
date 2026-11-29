@@ -114,6 +114,12 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         if (string.IsNullOrWhiteSpace(deviceToken))
             throw new ArgumentException("Device token cannot be empty", nameof(deviceToken));
 
+        // v1.0.0: strip copy noise from a pasted token (whitespace anywhere,
+        // zero-width chars, BOM) before using it as a Bearer credential.
+        deviceToken = PairingSecretSanitizer.Clean(deviceToken);
+        if (deviceToken.Length == 0)
+            throw new ArgumentException("Device token cannot be empty", nameof(deviceToken));
+
         var o = _opts.CurrentValue;
         var baseUri = !string.IsNullOrWhiteSpace(o.BaseUrl)
             ? new Uri(o.BaseUrl)
@@ -197,8 +203,13 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         // printerName at 200). See docs/PHASE3_CONTRACT_MATRIX.md Mismatch #4.
         if (string.IsNullOrWhiteSpace(ticket))
             throw new PairingTicketException("VALIDATION_ERROR", "Pairing code cannot be empty.");
-        // Contract §2: ticket is 64 hex chars. Tolerate whitespace paste.
-        var trimmed = ticket.Trim();
+        // Contract §2: ticket is 64 hex chars. Tolerate messy paste: strip ALL
+        // copy noise (whitespace anywhere, zero-width chars, BOM) — Trim alone
+        // misses a newline in the MIDDLE, which the website's two-line code
+        // rendering produces when the shopkeeper selects the rendered text
+        // (v1.0.0 field report: a valid 64-hex code was rejected as "not
+        // exactly 64 hex characters" because of exactly this).
+        var trimmed = PairingSecretSanitizer.Clean(ticket);
         if (trimmed.Length != 64 || !trimmed.All(c => "0123456789abcdefABCDEF".Contains(c)))
             throw new PairingTicketException("VALIDATION_ERROR",
                 "Pairing code must be 64 hex characters. Check that you copied the whole code.");

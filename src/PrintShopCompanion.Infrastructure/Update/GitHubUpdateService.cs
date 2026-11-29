@@ -146,91 +146,10 @@ public sealed class GitHubUpdateService : IUpdateService
             if (DownloadUrl is null)
                 throw new InvalidOperationException("No update available. Call CheckForUpdatesAsync first.");
 
-            // 1. Download the portable ZIP to a unique temp dir.
-            var tempDir = Path.Combine(Path.GetTempPath(), "PrintShop-update-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            try
-            {
-                var oldDirs = Directory.GetDirectories(Path.GetTempPath(), "PrintShop-update*");
-                foreach (var d in oldDirs) { try { Directory.Delete(d, true); } catch { } }
-            }
-            catch { }
-            Directory.CreateDirectory(tempDir);
-
-            var zipPath = Path.Combine(tempDir, PortableZipName);
-            _logger.LogInformation("Downloading update from {Url}", DownloadUrl);
-            State = UpdateState.Downloading;
-            progress?.Report(5);
-
-            using (var resp = await _http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
-            {
-                resp.EnsureSuccessStatusCode();
-
-                // Stream the bytes to disk AND compute SHA-256 in one pass.
-                // This avoids reading the file twice (once for download, once
-                // for verify) which is slow on hard drives.
-                //
-                // IMPORTANT: We must dispose the CryptoStream before reading
-                // sha.Hash — the SHA256 algorithm only finalizes the hash
-                // when the CryptoStream is closed (FlushFinalBlock is called).
-                // Reading sha.Hash before disposal throws:
-                //   "Hash must be finalized before the hash value is retrieved."
-                string actualSha;
-                long bytesDownloaded;
-                using (var sha = SHA256.Create())
-                {
-                    using var fs = File.Create(zipPath);
-                    using (var cryptoStream = new CryptoStream(fs, sha, CryptoStreamMode.Write))
-                    {
-                        await resp.Content.CopyToAsync(cryptoStream, ct);
-                        await cryptoStream.FlushAsync(ct);
-                        // cryptoStream disposal here finalizes the SHA256 hash.
-                    }
-                    bytesDownloaded = fs.Length;
-                    actualSha = BitConverter.ToString(sha.Hash!).Replace("-", "").ToLowerInvariant();
-                }
-
-                _logger.LogInformation("Downloaded {Bytes} bytes, sha256={Sha}", bytesDownloaded, actualSha);
-                progress?.Report(40);
-
-                // 2. Verify the SHA-256 against the GitHub-provided digest.
-                // GitHub returns digests in the form "sha256:<hex>". If GitHub
-                // didn't provide one (older release), we log a warning but
-                // proceed — we can't verify what we don't have.
-                State = UpdateState.Verifying;
-                if (DownloadDigest is string expectedDigest)
-                {
-                    var expected = expectedDigest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
-                        ? expectedDigest.Substring("sha256:".Length).ToLowerInvariant()
-                        : expectedDigest.ToLowerInvariant();
-                    if (!string.Equals(actualSha, expected, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _logger.LogError("SHA-256 mismatch. Expected {Expected}, got {Actual}", expected, actualSha);
-                        throw new InvalidOperationException(
-                            $"Downloaded update failed integrity check.\n\n" +
-                            $"Expected SHA-256: {expected}\n" +
-                            $"Actual SHA-256:   {actualSha}\n\n" +
-                            "The download may have been corrupted or tampered with. Aborting update.");
-                    }
-                    _logger.LogInformation("SHA-256 verified OK");
-                }
-                else
-                {
-                    _logger.LogWarning("GitHub did not provide a digest for the asset — skipping SHA-256 verify (download cannot be verified)");
-                }
-                progress?.Report(50);
-            }
-
-            // 3. Extract the ZIP.
-            State = UpdateState.Extracting;
-            var extractDir = Path.Combine(tempDir, "new");
-            Directory.CreateDirectory(extractDir);
-            ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
-            progress?.Report(65);
-
-            // Verify the extraction actually produced files. If it didn't,
-            // abort before we kill the running app.
-            if (!Directory.EnumerateFileSystemEntries(extractDir).Any())
-                throw new InvalidOperationException("Update ZIP extracted to an empty directory — aborting");
+            // 1.-3. Download, verify, extract (separated into an internal seam
+            // so the download path is unit-testable without the .bat/restart
+            // half of the install, which would kill the test host).
+            var (tempDir, extractDir) = await DownloadAndExtractUpdateAsync(progress, ct);
 
             // 4. Write the updater .bat to the APP directory (not temp dir).
             //    The .bat backs up the current app dir BEFORE xcopy, so if the
@@ -348,6 +267,115 @@ public sealed class GitHubUpdateService : IUpdateService
             // the reset is moot.
             _installing = 0;
         }
+    }
+
+    /// <summary>
+    /// v1.0.0 internal seam: steps 1-3 of the install (download the portable
+    /// ZIP, verify its SHA-256 against the GitHub digest, extract it).
+    /// Extracted from <see cref="InstallUpdateAsync"/> so the download path
+    /// is regression-testable in isolation — the "Cannot access a closed
+    /// file" bug (reading the FileStream length AFTER the CryptoStream
+    /// disposal closed it) lived here and made every auto-update fail.
+    /// Returns (tempDir, extractDir).
+    /// </summary>
+    internal async Task<(string TempDir, string ExtractDir)> DownloadAndExtractUpdateAsync(
+        IProgress<int>? progress, CancellationToken ct)
+    {
+        // 1. Download the portable ZIP to a unique temp dir.
+        var tempDir = Path.Combine(Path.GetTempPath(), "PrintShop-update-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        try
+        {
+            var oldDirs = Directory.GetDirectories(Path.GetTempPath(), "PrintShop-update*");
+            foreach (var d in oldDirs) { try { Directory.Delete(d, true); } catch { } }
+        }
+        catch { }
+        Directory.CreateDirectory(tempDir);
+
+        var zipPath = Path.Combine(tempDir, PortableZipName);
+        _logger.LogInformation("Downloading update from {Url}", DownloadUrl);
+        State = UpdateState.Downloading;
+        progress?.Report(5);
+
+        using (var resp = await _http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+        {
+            resp.EnsureSuccessStatusCode();
+
+            // Stream the bytes to disk AND compute SHA-256 in one pass.
+            // This avoids reading the file twice (once for download, once
+            // for verify) which is slow on hard drives.
+            //
+            // IMPORTANT: We must dispose the CryptoStream before reading
+            // sha.Hash — the SHA256 algorithm only finalizes the hash
+            // when the CryptoStream is closed (FlushFinalBlock is called).
+            // Reading sha.Hash before disposal throws:
+            //   "Hash must be finalized before the hash value is retrieved."
+            string actualSha;
+            long bytesDownloaded;
+            using (var sha = SHA256.Create())
+            {
+                using var fs = File.Create(zipPath);
+                using (var cryptoStream = new CryptoStream(fs, sha, CryptoStreamMode.Write))
+                {
+                    await resp.Content.CopyToAsync(cryptoStream, ct);
+                    await cryptoStream.FlushAsync(ct);
+                    // cryptoStream disposal here finalizes the SHA256 hash.
+                }
+                // v1.0.0 regression fix: fs is CLOSED here — disposing the
+                // CryptoStream disposes the underlying FileStream, and
+                // fs.Length then throws ObjectDisposedException
+                // "Cannot access a closed file." — which is EXACTLY the
+                // dialog every stranded user saw ("Update failed: Cannot
+                // access a closed file."). Reproduced in isolation; the
+                // bug made EVERY auto-update fail, so users could never
+                // receive fixes. FileInfo reads the size from the
+                // directory entry without opening the stream.
+                bytesDownloaded = new FileInfo(zipPath).Length;
+                actualSha = BitConverter.ToString(sha.Hash!).Replace("-", "").ToLowerInvariant();
+            }
+
+            _logger.LogInformation("Downloaded {Bytes} bytes, sha256={Sha}", bytesDownloaded, actualSha);
+            progress?.Report(40);
+
+            // 2. Verify the SHA-256 against the GitHub-provided digest.
+            // GitHub returns digests in the form "sha256:<hex>". If GitHub
+            // didn't provide one (older release), we log a warning but
+            // proceed — we can't verify what we don't have.
+            State = UpdateState.Verifying;
+            if (DownloadDigest is string expectedDigest)
+            {
+                var expected = expectedDigest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+                    ? expectedDigest.Substring("sha256:".Length).ToLowerInvariant()
+                    : expectedDigest.ToLowerInvariant();
+                if (!string.Equals(actualSha, expected, StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogError("SHA-256 mismatch. Expected {Expected}, got {Actual}", expected, actualSha);
+                    throw new InvalidOperationException(
+                        $"Downloaded update failed integrity check.\n\n" +
+                        $"Expected SHA-256: {expected}\n" +
+                        $"Actual SHA-256:   {actualSha}\n\n" +
+                        "The download may have been corrupted or tampered with. Aborting update.");
+                }
+                _logger.LogInformation("SHA-256 verified OK");
+            }
+            else
+            {
+                _logger.LogWarning("GitHub did not provide a digest for the asset — skipping SHA-256 verify (download cannot be verified)");
+            }
+            progress?.Report(50);
+        }
+
+        // 3. Extract the ZIP.
+        State = UpdateState.Extracting;
+        var extractDir = Path.Combine(tempDir, "new");
+        Directory.CreateDirectory(extractDir);
+        ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
+        progress?.Report(65);
+
+        // Verify the extraction actually produced files. If it didn't,
+        // abort before we kill the running app.
+        if (!Directory.EnumerateFileSystemEntries(extractDir).Any())
+            throw new InvalidOperationException("Update ZIP extracted to an empty directory — aborting");
+        return (tempDir, extractDir);
     }
 
     /// <summary>
