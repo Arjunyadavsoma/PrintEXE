@@ -362,6 +362,17 @@ public sealed class DeviceDisabledException : Exception
 }
 
 /// <summary>
+/// The print renderer was killed after exceeding its process timeout while
+/// (or after) submitting to the Windows spooler — the physical outcome is
+/// UNKNOWN and the job must go to operator review (never auto-retried: a
+/// retry could double-print a job the spooler already accepted).
+/// </summary>
+public sealed class SpoolerOutcomeUncertainException : Exception
+{
+    public SpoolerOutcomeUncertainException(string message) : base(message) { }
+}
+
+/// <summary>
 /// The backend answered 401 UNAUTHORIZED to a device-token-authenticated
 /// call: the token is unknown, revoked, or expired — the credential is dead
 /// and retrying can never succeed. Distinct from

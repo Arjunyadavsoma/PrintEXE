@@ -3,6 +3,7 @@ namespace PrintShopCompanion.Infrastructure.Tests;
 using System.Text.Json;
 using FluentAssertions;
 using PrintShopCompanion.Core.Contracts;   // JobStatusReport
+using PrintShopCompanion.Infrastructure.Printers;   // SumatraPdfPrinter
 using PrintShopCompanion.Shared.Dto;
 using Xunit;
 
@@ -270,6 +271,129 @@ public class ContractFixtureTests
         dto.AgentId.Should().Be("agent-uuid-0001");
         dto.Online.Should().BeTrue();
         dto.Ts.Should().NotBeNull();
+    }
+
+    // ─── pending jobs (GET /agents/jobs/pending) — v1.2 task-aware payload ──
+
+    [Fact]
+    public void Pending_job_fixture_with_task_object_deserializes_into_PrintJobDto()
+    {
+        // Verbatim from src/app/api/v1/agents/jobs/pending/route.ts (contract
+        // v1.2): a planner-built studio task carries the TRUTHFUL settings in
+        // `task` plus the imposed task PDF's presigned URL and its own SHA-256.
+        // The file-level fields stay at their defaults (legacy fallback).
+        var fixture = """
+        {
+          "success": true,
+          "data": {
+            "jobs": [
+              {
+                "jobId": "job-uuid-0200",
+                "fileId": "file-uuid-0200",
+                "orderId": "order-uuid-0200",
+                "filename": "photo-print.pdf",
+                "downloadUrl": "https://storage.example.com/signed/original?sig=x",
+                "copies": 1,
+                "colorMode": "bw",
+                "duplex": false,
+                "paperSize": "a4",
+                "pageRange": null,
+                "pdfSha256": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8",
+                "task": {
+                  "kind": "color_set",
+                  "copies": 2,
+                  "colorMode": "color",
+                  "paperSize": "a4",
+                  "duplex": true,
+                  "sheetCount": 3,
+                  "pagesPerSheet": 1,
+                  "setLabel": "Color pages",
+                  "pageRange": "1-2,5"
+                },
+                "taskDownloadUrl": "https://storage.example.com/signed/task?sig=y",
+                "taskPdfSha256": "b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8"
+              }
+            ],
+            "failedJobs": [],
+            "agentId": "agent-uuid-0001"
+          }
+        }
+        """;
+
+        var envelope = JsonSerializer.Deserialize<ApiEnvelope<PendingJobsEnvelopeDto>>(fixture, WebJson);
+        var dto = envelope!.Data!.Jobs.Should().HaveCount(1).And.Subject[0];
+
+        // File-level fields are the legacy fallback (unchanged).
+        dto.Copies.Should().Be(1);
+        dto.ColorMode.Should().Be("bw");
+        dto.Duplex.Should().BeFalse();
+        // The task object carries the truth.
+        dto.Task.Should().NotBeNull();
+        dto.Task!.Kind.Should().Be("color_set");
+        dto.Task.Copies.Should().Be(2);
+        dto.Task.ColorMode.Should().Be("color");
+        dto.Task.Duplex.Should().BeTrue();
+        dto.Task.PaperSize.Should().Be("a4");
+        dto.Task.PageRange.Should().Be("1-2,5");
+        dto.TaskDownloadUrl.Should().NotBeNull();
+        dto.TaskPdfSha256.Should().HaveLength(64);
+    }
+
+    [Fact]
+    public void Legacy_pending_job_without_task_object_still_deserializes()
+    {
+        // Old backends (and non-planner jobs) omit the v1.2 fields entirely —
+        // nullable DTOs keep the legacy path working.
+        var fixture = """
+        {
+          "success": true,
+          "data": {
+            "jobs": [
+              {
+                "jobId": "job-uuid-0201",
+                "fileId": "file-uuid-0201",
+                "orderId": "order-uuid-0201",
+                "filename": "walkin.pdf",
+                "downloadUrl": "https://storage.example.com/signed/o?sig=z",
+                "copies": 3,
+                "colorMode": "color",
+                "duplex": false,
+                "paperSize": "a4",
+                "pageRange": null,
+                "pdfSha256": null
+              }
+            ],
+            "failedJobs": [],
+            "agentId": "agent-uuid-0001"
+          }
+        }
+        """;
+
+        var envelope = JsonSerializer.Deserialize<ApiEnvelope<PendingJobsEnvelopeDto>>(fixture, WebJson);
+        var dto = envelope!.Data!.Jobs[0];
+        dto.Task.Should().BeNull();
+        dto.TaskDownloadUrl.Should().BeNull();
+        dto.TaskPdfSha256.Should().BeNull();
+        dto.Copies.Should().Be(3);
+        dto.ColorMode.Should().Be("color");
+    }
+
+    [Fact]
+    public void Sumatra_paper_settings_normalize_SaaS_lowercase_ids()
+    {
+        // Contract v1.2: the SaaS sends lowercase ids; SumatraPDF matches its
+        // own paper NAMES. "paper=a4" would be silently ignored → wrong paper.
+        SumatraPdfPrinter.NormalizePaperSize("a4").Should().Be("A4");
+        SumatraPdfPrinter.NormalizePaperSize("a3").Should().Be("A3");
+        SumatraPdfPrinter.NormalizePaperSize("letter").Should().Be("Letter");
+        SumatraPdfPrinter.NormalizePaperSize("legal").Should().Be("Legal");
+        SumatraPdfPrinter.NormalizePaperSize("A4").Should().Be("A4");
+        SumatraPdfPrinter.NormalizePaperSize("custom-weird").Should().Be("custom-weird");
+        SumatraPdfPrinter.NormalizePaperSize(null).Should().BeNull();
+        SumatraPdfPrinter.NormalizePaperSize("  ").Should().BeNull();
+
+        var settings = SumatraPdfPrinter.BuildPrintSettings(2, "1-3,5", color: true, paperSize: "a4", duplex: "duplexlong");
+        settings.Should().Be("2x,1-3,5,color,paper=A4,duplexlong");
     }
 
     // ─── job claim race (POST /agents/jobs/[id]/status) ──────────────────

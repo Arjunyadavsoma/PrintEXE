@@ -407,6 +407,55 @@ public sealed class PrintJobDto
     /// <summary>v0.7.2 sync: SHA-256 of the PDF, sent by the pending route when known (nullable — optional in the zod).</summary>
     [JsonPropertyName("pdfSha256")]
     public string? PdfSha256 { get; init; }
+
+    // ── Contract v1.2 task-aware fields (additive; older backends omit them → null) ──
+
+    /// <summary>The TRUTHFUL settings for planner-built tasks; prefer over the
+    /// file-level fields when non-null (contract v1.2).</summary>
+    [JsonPropertyName("task")]
+    public PrintJobTaskDto? Task { get; init; }
+
+    /// <summary>Presigned URL (900 s) for the IMPOSED task PDF (duplex/n-up
+    /// already applied). Prefer over <see cref=\"DownloadUrl\"/> when non-null.</summary>
+    [JsonPropertyName("taskDownloadUrl")]
+    public string? TaskDownloadUrl { get; init; }
+
+    /// <summary>SHA-256 of the IMPOSED task PDF bytes — verify the
+    /// taskDownloadUrl download against THIS (pdfSha256 hashes the original).</summary>
+    [JsonPropertyName("taskPdfSha256")]
+    public string? TaskPdfSha256 { get; init; }
+}
+
+/// <summary>Contract v1.2 task-level print settings (GET /agents/jobs/pending `task`).</summary>
+public sealed class PrintJobTaskDto
+{
+    /// <summary>color_set | bw_set | full</summary>
+    [JsonPropertyName("kind")]
+    public string? Kind { get; init; }
+
+    [JsonPropertyName("copies")]
+    public int? Copies { get; init; }
+
+    [JsonPropertyName("colorMode")]
+    public string? ColorMode { get; init; }
+
+    [JsonPropertyName("paperSize")]
+    public string? PaperSize { get; init; }
+
+    [JsonPropertyName("duplex")]
+    public bool? Duplex { get; init; }
+
+    [JsonPropertyName("sheetCount")]
+    public int? SheetCount { get; init; }
+
+    [JsonPropertyName("pagesPerSheet")]
+    public int? PagesPerSheet { get; init; }
+
+    [JsonPropertyName("setLabel")]
+    public string? SetLabel { get; init; }
+
+    [JsonPropertyName("pageRange")]
+    public string? PageRange { get; init; }
 }
 
 /// <summary>

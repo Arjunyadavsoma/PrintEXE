@@ -48,3 +48,18 @@ isEnabled }`, published by `PATCH /api/v1/shops/me/devices/:id` when
 `isEnabled` changes). The relay KICKS the disabled agent's socket and bars
 re-authentication until `device.enabled`; PrintEXE stops all cloud activity
 via its circuit breakers and auto-resumes when the device is re-enabled.
+
+## Phase 6 addendum — contract v1.2 (task-aware payload)
+
+`CONTRACT_VERSION` is now **1.2** (additive; the pair response's
+`protocolVersion` stays 1). `printJob` gains three nullable fields:
+`task` (truthful settings for planner-built tasks: kind/copies/colorMode/
+paperSize/duplex/sheetCount/pagesPerSheet/setLabel/pageRange),
+`taskDownloadUrl` (presigned imposed task PDF, 900 s) and `taskPdfSha256`.
+Our client PREFERS `task` + `taskDownloadUrl` + `taskPdfSha256` and falls
+back to the file-level fields otherwise; the integrity gate verifies the
+bytes actually downloaded (task hash for the task PDF, original otherwise).
+Also: SumatraPDF process deadline (killed → `SpoolerOutcomeUncertainException`
+→ UncertainSpooled + needs_review, never a retryable failure), and
+paper-id normalization ("a4" → "A4") so `paper=` tokens are never silently
+ignored.

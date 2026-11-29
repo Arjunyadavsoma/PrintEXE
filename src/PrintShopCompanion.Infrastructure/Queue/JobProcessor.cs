@@ -496,6 +496,25 @@ public sealed class JobProcessor : IQueueController
             await _queue.UpdateAsync(job, ct);
             _logger.LogInformation("Submitted to spooler job #{SpoolerId} on {Printer}", sub.SpoolerJobId, sub.PrinterFullName);
         }
+        catch (SpoolerOutcomeUncertainException ex)
+        {
+            // Phase 6 (integration program): the renderer was killed after its
+            // process deadline — the spooler MAY have accepted the job before
+            // the hang, so a retry could DOUBLE-PRINT. Park it as
+            // UncertainSpooled and report needs_review (operator resolves).
+            _logger.LogWarning(ex, "Job {JobId}: renderer timed out mid-submission — physical outcome unknown, parking as UncertainSpooled", job.JobId);
+            await _queue.MarkUncertainAsync(job.JobId, ex.Message, ct);
+            try
+            {
+                await _backend.ReportJobStatusAsync(job.JobId, "needs_review", printerName,
+                    errorMessage: ex.Message, attempt: job.AttemptCount + 1, ct);
+            }
+            catch (Exception reportEx)
+            {
+                _logger.LogWarning(reportEx, "needs_review report for renderer-timeout job {JobId} failed (will surface on next reconciliation)", job.JobId);
+            }
+            return;
+        }
         catch (Exception ex)
         {
             await FailAsync(job, "Spooler submission failed: " + ex.Message, permanent: false, ct);

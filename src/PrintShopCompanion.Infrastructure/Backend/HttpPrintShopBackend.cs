@@ -1238,16 +1238,21 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         DeviceId = CurrentDevice?.DeviceId ?? "",
         Title = dto.Filename,
         PrinterName = null,
-        Copies = dto.Copies,
-        PageRange = dto.PageRange,
-        PaperSize = dto.PaperSize,
-        ColorMode = dto.ColorMode,
-        Color = dto.ColorMode == "color",
-        Duplex = dto.Duplex,
-        PdfUrl = Uri.TryCreate(dto.DownloadUrl, UriKind.Absolute, out var u) ? u : null,
-        // v0.7.2 sync: the pending route sends pdfSha256 (nullable) — carry it so
-        // the download integrity gate can verify without a second fetch.
-        PdfSha256 = dto.PdfSha256,
+        // Contract v1.2: task-level settings are the TRUTH for planner-built
+        // tasks; the file-level fields are the legacy fallback.
+        Copies = dto.Task?.Copies ?? dto.Copies,
+        PageRange = dto.Task?.PageRange ?? dto.PageRange,
+        PaperSize = dto.Task?.PaperSize ?? dto.PaperSize,
+        ColorMode = dto.Task?.ColorMode ?? dto.ColorMode,
+        Color = (dto.Task?.ColorMode ?? dto.ColorMode) == "color",
+        Duplex = dto.Task?.Duplex ?? dto.Duplex,
+        // Prefer the imposed task PDF (duplex/n-up already applied) when
+        // present; the original downloadUrl + its sha256 are the legacy fallback.
+        PdfUrl = Uri.TryCreate(dto.TaskDownloadUrl ?? dto.DownloadUrl, UriKind.Absolute, out var u) ? u : null,
+        // The integrity gate verifies the bytes we actually download: the
+        // task PDF's own hash when using taskDownloadUrl (the original's
+        // pdfSha256 would never match the imposed bytes), else the original's.
+        PdfSha256 = dto.TaskDownloadUrl is null ? dto.PdfSha256 : dto.TaskPdfSha256,
         Status = JobStatus.Pending,
         AttemptCount = 0,
         CreatedAt = DateTimeOffset.UtcNow,

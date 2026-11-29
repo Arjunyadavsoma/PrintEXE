@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "contractVersion": "1.1",
+  "contractVersion": "1.2",
   "title": "PrintShop Companion API Contract v1",
   "$comment": "GENERATED FILE — do not edit by hand. Source: src/lib/contracts/companion.ts (saas repo). Regenerate with `bun scripts/contracts/gen-schema.ts`, then copy byte-identical into the PrintEXE repo at docs/contracts/companion-v1.schema.json. Human contract: docs/integration/COMPANION_V1_CONTRACT.md.",
   "definitions": {
@@ -519,6 +519,120 @@
       ],
       "additionalProperties": false
     },
+    "taskInfo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "copies": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "colorMode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paperSize": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplex": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheetCount": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pagesPerSheet": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "setLabel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pageRange": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "copies",
+        "colorMode",
+        "paperSize",
+        "duplex",
+        "sheetCount",
+        "pagesPerSheet",
+        "setLabel",
+        "pageRange"
+      ],
+      "additionalProperties": false
+    },
     "printJob": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -575,6 +689,146 @@
               "type": "null"
             }
           ]
+        },
+        "task": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "copies": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "colorMode": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "paperSize": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "duplex": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sheetCount": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "pagesPerSheet": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "setLabel": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "pageRange": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "copies",
+                "colorMode",
+                "paperSize",
+                "duplex",
+                "sheetCount",
+                "pagesPerSheet",
+                "setLabel",
+                "pageRange"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "taskDownloadUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "taskPdfSha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -588,7 +842,10 @@
         "duplex",
         "paperSize",
         "pageRange",
-        "pdfSha256"
+        "pdfSha256",
+        "task",
+        "taskDownloadUrl",
+        "taskPdfSha256"
       ],
       "additionalProperties": false
     },
@@ -660,6 +917,146 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "task": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "copies": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "colorMode": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "paperSize": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "duplex": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "sheetCount": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "pagesPerSheet": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "setLabel": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "pageRange": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "copies",
+                          "colorMode",
+                          "paperSize",
+                          "duplex",
+                          "sheetCount",
+                          "pagesPerSheet",
+                          "setLabel",
+                          "pageRange"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "taskDownloadUrl": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "taskPdfSha256": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [
@@ -673,7 +1070,10 @@
                   "duplex",
                   "paperSize",
                   "pageRange",
-                  "pdfSha256"
+                  "pdfSha256",
+                  "task",
+                  "taskDownloadUrl",
+                  "taskPdfSha256"
                 ],
                 "additionalProperties": false
               }
@@ -1781,20 +2181,36 @@
         "duplex": false,
         "paperSize": "a4",
         "pageRange": null,
-        "pdfSha256": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"
+        "pdfSha256": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8",
+        "task": null,
+        "taskDownloadUrl": null,
+        "taskPdfSha256": null
       },
       {
         "jobId": "0a0b0c0d-2222-4222-8333-444455556666",
         "fileId": "1b2c3d4e-2222-4222-8333-444455556666",
         "orderId": "2c3d4e5f-2222-4222-8333-444455556666",
         "filename": "photo-print.pdf",
-        "downloadUrl": "https://storage.example.com/signed/object?sig=…",
-        "copies": 2,
-        "colorMode": "color",
-        "duplex": true,
+        "downloadUrl": "https://storage.example.com/signed/original?sig=…",
+        "copies": 1,
+        "colorMode": "bw",
+        "duplex": false,
         "paperSize": "a4",
-        "pageRange": "1-3,5",
-        "pdfSha256": null
+        "pageRange": null,
+        "pdfSha256": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8",
+        "task": {
+          "kind": "color_set",
+          "copies": 2,
+          "colorMode": "color",
+          "paperSize": "a4",
+          "duplex": true,
+          "sheetCount": 3,
+          "pagesPerSheet": 1,
+          "setLabel": "Color pages",
+          "pageRange": "1-2,5"
+        },
+        "taskDownloadUrl": "https://storage.example.com/signed/task?sig=…",
+        "taskPdfSha256": "b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8"
       }
     ],
     "pendingJobsResponse": [
@@ -1813,7 +2229,10 @@
               "duplex": false,
               "paperSize": "a4",
               "pageRange": null,
-              "pdfSha256": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8"
+              "pdfSha256": "a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8a1b2c3d4e5f6a7b8",
+              "task": null,
+              "taskDownloadUrl": null,
+              "taskPdfSha256": null
             }
           ],
           "failedJobs": [

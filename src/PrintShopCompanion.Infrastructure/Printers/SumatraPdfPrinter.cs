@@ -72,9 +72,31 @@ public sealed class SumatraPdfPrinter : IPdfRenderer
             CreateNoWindow = true
         };
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start SumatraPDF");
+
+        // Phase 6 (integration program): a bounded PROCESS deadline. A hung
+        // SumatraPDF previously blocked the single-concurrency JobProcessor
+        // forever (the 5-min PrintConfirmTimeout only starts AFTER submission
+        // returns). Cap the process at PrintConfirmTimeout; on expiry kill it
+        // and raise SpoolerOutcomeUncertainException — the spooler may have
+        // accepted the job before the hang, so a retry could DOUBLE-PRINT.
+        // The JobProcessor parks such jobs as UncertainSpooled → needs_review.
+        var processTimeout = _options.CurrentValue.PrintConfirmTimeout;
+        if (processTimeout <= TimeSpan.Zero) processTimeout = TimeSpan.FromMinutes(5);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(processTimeout);
+
         var stdoutTask = p.StandardOutput.ReadToEndAsync(ct);
         var stderrTask = p.StandardError.ReadToEndAsync(ct);
-        await p.WaitForExitAsync(ct);
+        try
+        {
+            await p.WaitForExitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            TryKill(p);
+            throw new SpoolerOutcomeUncertainException(
+                $"SumatraPDF did not exit within {processTimeout.TotalSeconds:0}s and was killed — physical outcome is unknown (job needs operator review)");
+        }
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
         if (p.ExitCode != 0)
@@ -98,6 +120,12 @@ public sealed class SumatraPdfPrinter : IPdfRenderer
         // processor parks the job as outcome-uncertain instead of printed.
         _logger.LogInformation("SumatraPDF completed but did not report a spooler job ID — physical outcome cannot be confirmed");
         return 0;
+    }
+
+    private static void TryKill(Process p)
+    {
+        try { if (!p.HasExited) p.Kill(entireProcessTree: true); }
+        catch { /* best-effort — the exception we raise afterwards is the point */ }
     }
 
     private string ResolveExePath()
@@ -134,7 +162,11 @@ public sealed class SumatraPdfPrinter : IPdfRenderer
             settings.Add("monochrome");
 
         if (!string.IsNullOrEmpty(paperSize))
-            settings.Add($"paper={paperSize}");
+        {
+            var paper = NormalizePaperSize(paperSize);
+            if (!string.IsNullOrEmpty(paper))
+                settings.Add($"paper={paper}");
+        }
 
         if (!string.IsNullOrEmpty(duplex))
         {
@@ -148,6 +180,33 @@ public sealed class SumatraPdfPrinter : IPdfRenderer
         }
 
         return string.Join(",", settings);
+    }
+
+    /// <summary>
+    /// Phase 6 (integration program): the SaaS sends lowercase paper ids
+    /// ("a4"); SumatraPDF matches its own paper NAMES ("A4", "Letter",
+    /// "Legal", …). An unrecognized <c>paper=</c> token is SILENTLY IGNORED by
+    /// SumatraPDF — the printer default paper is used and the job completes
+    /// with a success report but wrong physical output. Map the common ids to
+    /// the canonical names and pass unknown values through unchanged (a name
+    /// Sumatra happens to know still works; an unknown one is at least
+    /// visible in the settings string for support).
+    /// </summary>
+    public static string? NormalizePaperSize(string? paperSize)
+    {
+        if (string.IsNullOrWhiteSpace(paperSize)) return null;
+        var p = paperSize.Trim();
+        return p.ToLowerInvariant() switch
+        {
+            "a1" or "a2" or "a3" or "a4" or "a5" or "a6" => p.ToUpperInvariant(),
+            "b4" or "b5" => p.ToUpperInvariant(),
+            "letter" => "Letter",
+            "legal" => "Legal",
+            "executive" => "Executive",
+            "tabloid" => "Tabloid",
+            "statement" => "Statement",
+            _ => p,
+        };
     }
 
     /// <summary>
