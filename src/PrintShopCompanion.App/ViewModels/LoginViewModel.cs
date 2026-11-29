@@ -131,11 +131,24 @@ public partial class LoginViewModel : ObservableObject
             return;
         }
 
+        // v0.7.21 (reverse route): a 73-char uuid-uuid DEVICE TOKEN pasted into
+        // this (ticket) field would fail the local 64-hex check with a confusing
+        // "must be 64 hex characters" error. Send it to the paste-token flow.
+        var trimmedCode = PairingTicket.Trim();
+        if (trimmedCode.Length == 73 && trimmedCode.Count(c => c == '-') == 4 &&
+            trimmedCode.All(c => c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+        {
+            PairingTicket = "";
+            DeviceToken = trimmedCode;
+            await PairWithTokenAsync();
+            return;
+        }
+
         IsPairingWithTicket = true;
         try
         {
             var result = await _printShopBackend.PairWithTicketAsync(
-                PairingTicket.Trim(),
+                trimmedCode,
                 DeviceName.Trim());
             PairedShopName = result.ShopName;
             // Clear the ticket from memory — it's single-use and now consumed.
@@ -188,11 +201,27 @@ public partial class LoginViewModel : ObservableObject
             return;
         }
 
+        // v0.7.21: the website's Printer Setup page hands the shopkeeper a
+        // 64-hex PAIRING CODE. Pasting it into this (device-token) field sent it
+        // as a Bearer credential -> guaranteed 401 "Unknown device token",
+        // surfaced as the cryptic "Device token validation failed". Route the
+        // paste to the ticket flow it actually belongs to.
+        var trimmedSecret = DeviceToken.Trim();
+        if (PairingInputClassifier.Classify(trimmedSecret) == PairingInputKind.PairingTicket)
+        {
+            DeviceToken = "";
+            PairingTicket = trimmedSecret;
+            if (string.IsNullOrWhiteSpace(DeviceName))
+                DeviceName = Environment.MachineName;
+            await PairWithTicketAsync();
+            return;
+        }
+
         ErrorMessage = null;
         IsPairing = true;
         try
         {
-            await _printShopBackend.PairWithDeviceTokenAsync(DeviceToken.Trim());
+            await _printShopBackend.PairWithDeviceTokenAsync(trimmedSecret);
             // Phase 11 (P0 fix): see PairWithTicketAsync - start the pipeline
             // on pairing success.
             if (App.Current is App app) { await app.OnPairingSucceededAsync(); }

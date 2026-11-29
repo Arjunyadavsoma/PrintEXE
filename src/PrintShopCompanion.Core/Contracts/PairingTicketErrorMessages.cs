@@ -26,6 +26,10 @@ public static class PairingTicketErrorMessages
         "PAIRING_TICKET_CONSUMED" => "This pairing code was already used. Generate a new one on the website.",
         "PAIRING_TICKET_UNAVAILABLE" => "This pairing code is no longer active. Generate a new one on the website.",
         "NOT_FOUND" => "The shop that issued this pairing code no longer exists. Contact support.",
+        // v0.7.21 (verified live 2026-11-29): pairing/begin and agents/register both
+        // return 403 ENTITLEMENT_REQUIRED while another ENABLED device row exists on
+        // the one-device plan. The stale row must be disabled first.
+        "ENTITLEMENT_REQUIRED" => "Your plan allows one Windows device and another is already registered. On the website open Printer Setup and disable (or remove) the old device, then generate a new pairing code. Upgrade the plan to connect more devices.",
         "RATE_LIMITED" => "Too many pairing attempts. Wait a minute and try again.",
         _ => null,
     };

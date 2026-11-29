@@ -1062,31 +1062,14 @@ public partial class App : Application
 
             Log.Warning("Device token was rejected by the backend — attempting automatic re-pairing with the shopkeeper session");
 
-            // 1. Free the device slot: disable THIS machine's stale rows.
+            // 1. Free the device slot: disable THIS machine's stale rows
+            // (conservative pass — offline rows named like this PC only).
             try
             {
-                var devices = await shopBackend.ListDevicesAsync();
-                foreach (var stale in devices)
-                {
-                    if (!string.Equals(stale.Name, Environment.MachineName, StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    if (stale.IsOnline)
-                    {
-                        Log.Information(
-                            "Auto re-pair: device row {DeviceId} reports online — leaving it alone (belongs to a healthy device)",
-                            stale.DeviceId);
-                        continue;
-                    }
-                    if (stale.DeviceId is not { Length: > 0 })
-                        continue;
-                    Log.Information("Auto re-pair: disabling stale offline row {DeviceId} ({Name}) to free the device slot",
-                        stale.DeviceId, stale.Name);
-                    try { await shopBackend.SetDeviceEnabledAsync(stale.DeviceId, isEnabled: false); }
-                    catch (Exception ex)
-                    {
-                        Log.Warning(ex, "Auto re-pair: could not disable stale row {DeviceId} — registration may fail with ENTITLEMENT_REQUIRED", stale.DeviceId);
-                    }
-                }
+                var disabled = await PrintShopCompanion.Infrastructure.Backend.DeviceSlotRecovery.DisableOfflineRowsAsync(
+                    shopBackend, Environment.MachineName);
+                if (disabled > 0)
+                    Log.Information("Auto re-pair: disabled {Count} stale offline row(s) named like this machine", disabled);
             }
             catch (Exception ex)
             {
@@ -1094,16 +1077,50 @@ public partial class App : Application
             }
 
             // 2. Mint a fresh device token with the shopkeeper session.
-            var token = await shopBackend.RegisterDeviceAsync(
-                Environment.MachineName,
-                os: "win32",
-                version: AppVersion.Short);
+            // v0.7.21 (verified live 2026-11-29): the one-device plan blocks
+            // registration with 403 ENTITLEMENT_REQUIRED while ANY enabled row
+            // exists, and the stale row usually carries the name the shopkeeper
+            // typed on the website — not this machine's name — so the pass-1
+            // sweep often frees nothing. On entitlement failure, widen the sweep
+            // to every OFFLINE row (online rows are never touched — they belong
+            // to a live device) and retry once.
+            PrintShopCompanion.Core.Models.DeviceToken token;
+            try
+            {
+                token = await shopBackend.RegisterDeviceAsync(
+                    Environment.MachineName,
+                    os: "win32",
+                    version: AppVersion.Short);
+            }
+            catch (PrintShopCompanion.Infrastructure.Backend.PrintShopApiException ex)
+                when (ex.ErrorCode == "ENTITLEMENT_REQUIRED")
+            {
+                Log.Warning("Auto re-pair: the one-device plan still blocks registration (a differently-named row holds the slot) — disabling every OFFLINE device row and retrying once");
+                var widened = await PrintShopCompanion.Infrastructure.Backend.DeviceSlotRecovery.DisableOfflineRowsAsync(
+                    shopBackend, machineName: null);
+                Log.Information("Auto re-pair: widened sweep disabled {Count} offline row(s)", widened);
+                token = await shopBackend.RegisterDeviceAsync(
+                    Environment.MachineName,
+                    os: "win32",
+                    version: AppVersion.Short);
+                // A second ENTITLEMENT here means the blocking row is ONLINE —
+                // another PC is actively paired. The generic failure log below
+                // then carries the manual instructions (disable it on the
+                // website's Printer Setup page, or upgrade the plan).
+            }
             Log.Information("Auto re-pair: new device token minted (agent={AgentId})", token.AgentId);
 
             // 3. Validate against the backend + DPAPI-persist (production path).
             await printBackend.PairWithDeviceTokenAsync(token.Token);
             Log.Information("Auto re-pair succeeded — device re-paired and validated");
             return true;
+        }
+        catch (PrintShopCompanion.Infrastructure.Backend.PrintShopApiException ex)
+            when (ex.ErrorCode == "ENTITLEMENT_REQUIRED")
+        {
+            Log.Warning(ex,
+                "Auto re-pair failed — the device holding the slot is ONLINE (another PC is actively paired). Disable it on the website's Printer Setup page, or upgrade the plan, then restart PrintEXE.");
+            return false;
         }
         catch (Exception ex)
         {
