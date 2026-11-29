@@ -62,7 +62,7 @@ public sealed class QueueKeyStore
                 // access to the existing encrypted queue.db (all queued jobs
                 // lost). A wrong DPAPI user context or a transient unprotect
                 // failure must NOT destroy the only copy of the key.
-                throw new InvalidOperationException(
+                throw new SecureKeyAccessException(
                     "Failed to load the SQLCipher queue encryption key from " +
                     _keyPath + ". The encrypted queue database cannot be opened " +
                     "and the key file was NOT overwritten (no data destroyed). " +

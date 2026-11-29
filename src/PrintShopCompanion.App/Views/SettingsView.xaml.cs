@@ -36,11 +36,33 @@ public partial class SettingsView : UserControl
         catch { }
     }
 
-    private void SignOut_Click(object sender, RoutedEventArgs e)
+    private async void SignOut_Click(object sender, RoutedEventArgs e)
     {
-        var backend = _services.GetService<IShopBackend>();
-        backend?.SignOutAsync();
-        var nav = _services.GetRequiredService<INavigationService>();
-        nav.NavigateTo("Login");
+        // Phase 11 (P1): the previous fire-and-forget sign-out only cleared the
+        // in-memory session - the DPAPI credential file kept the session, so
+        // the next launch auto-restored it and the user appeared signed in
+        // again without ever signing in. Mirrors MainWindow.Logout_Click: the
+        // device pairing token (if present) is deliberately KEPT - pairing is
+        // a device-level grant, not a user session.
+        try
+        {
+            var backend = _services.GetService<IShopBackend>();
+            if (backend != null) await backend.SignOutAsync();
+
+            var store = _services.GetService<ICredentialStore>();
+            if (store != null)
+            {
+                var creds = await store.LoadAsync();
+                var cleared = creds is null
+                    ? new PrintShopCompanion.Core.Models.StoredCredentials { Session = null }
+                    : creds with { Session = null };
+                await store.SaveAsync(cleared);
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Settings sign-out: clearing the persisted session failed (non-fatal)");
+        }
+        _services.GetRequiredService<INavigationService>().NavigateTo("Login");
     }
 }

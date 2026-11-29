@@ -47,3 +47,4 @@ core
 # Python bytecode
 tools/__pycache__/
 __pycache__/
+TestResults/

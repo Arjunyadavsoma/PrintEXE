@@ -439,6 +439,32 @@ public partial class App : Application
                 {
                     Log.Information("Background startup cancelled by shutdown");
                 }
+                catch (PrintShopCompanion.Infrastructure.Storage.SecureKeyAccessException ex)
+                {
+                    // Phase 11 (P1): FATAL - without the DPAPI key the encrypted
+                    // queue cannot run. Previously this fail-closed condition was
+                    // laundered as "non-fatal" with a generic sign-in message,
+                    // hiding a data-integrity stop from the operator.
+                    Log.Fatal(ex, "Background startup failed FATAL: secure key load");
+                    try
+                    {
+                        Dispatcher.Invoke(() => restoreState.Fail(
+                            "The print queue cannot start: the encryption key could not be unlocked. " +
+                            ex.Message));
+                    }
+                    catch { /* shutting down */ }
+                }
+                catch (Microsoft.Data.Sqlite.SqliteException ex)
+                {
+                    Log.Fatal(ex, "Background startup failed FATAL: database initialization");
+                    try
+                    {
+                        Dispatcher.Invoke(() => restoreState.Fail(
+                            "The print queue cannot start: the local database failed to initialize. " +
+                            ex.Message));
+                    }
+                    catch { /* shutting down */ }
+                }
                 catch (Exception ex)
                 {
                     Log.Warning(ex, "Background startup failed (non-fatal)");

@@ -13,6 +13,9 @@ public partial class PrintQueueView : UserControl
         _vm = vm;
         DataContext = vm;
         Loaded += (s, e) => vm.Refresh();
+        // Phase 11 (P1 leak): the transient view model owns a 3s DispatcherTimer
+        // and a store subscription - stop both when the page unloads.
+        Unloaded += (s, e) => vm.Detach();
     }
     private void Refresh_Click(object sender, RoutedEventArgs e) => _vm.Refresh();
 

@@ -51,13 +51,23 @@ public partial class PrintQueueViewModel : ObservableObject
 
         // 3s cadence = same as the command poll; cheap SQLite reads.
         _poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
-        _poll.Tick += (_, _) => RefreshSilently();
+        _poll.Tick += async (_, _) => await RefreshSilentlyAsync();
         _poll.Start();
+    }
+
+    /// <summary>Phase 11 (P1 leak): stop the 3s poll and detach from the
+    /// singleton store when the view unloads. Transient view models used to
+    /// accumulate one timer + subscription PER navigation, so every visit to
+    /// the Print Queue page added another UI-thread DB query forever.</summary>
+    public void Detach()
+    {
+        _poll.Stop();
+        _store.PropertyChanged -= OnStoreChanged;
     }
 
     private void OnStoreChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(ShopDataStore.QueueRevision)) RefreshSilently();
+        if (e.PropertyName == nameof(ShopDataStore.QueueRevision)) _ = RefreshSilentlyAsync();
     }
 
     private int CountOf(JobStatus s) => Jobs.Count(j => j.Status == s);
@@ -70,23 +80,42 @@ public partial class PrintQueueViewModel : ObservableObject
         OnPropertyChanged(nameof(FailedCount));
     }
 
-    /// <summary>Refresh without clobbering the user's selection.</summary>
-    private void RefreshSilently()
+    private int _refreshing;
+
+    /// <summary>Refresh without clobbering the user's selection. Phase 11:
+    /// the DB read no longer blocks the UI thread (a .GetAwaiter().GetResult()
+    /// sat inside the 3s DispatcherTimer tick - one refactor away from a hard
+    /// deadlock), overlapping ticks are collapsed, and failures are logged
+    /// instead of crashing the timer.</summary>
+    private async Task RefreshSilentlyAsync()
     {
-        var selectedId = Selected?.JobId;
-        var all = _queue.ListAsync(StatusFilter).GetAwaiter().GetResult();
-        Jobs = new ObservableCollection<PrintJobRecord>(all);
-        Selected = selectedId is null ? null : Jobs.FirstOrDefault(j => j.JobId == selectedId);
-        NotifyCounts();
+        if (Interlocked.CompareExchange(ref _refreshing, 1, 0) == 1) return;
+        try
+        {
+            var selectedId = Selected?.JobId;
+            var filter = StatusFilter;
+            var all = await _queue.ListAsync(filter);
+            Jobs = new ObservableCollection<PrintJobRecord>(all);
+            Selected = selectedId is null ? null : Jobs.FirstOrDefault(j => j.JobId == selectedId);
+            NotifyCounts();
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "PrintQueue refresh failed (non-fatal)");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _refreshing, 0);
+        }
     }
 
     [RelayCommand]
     public void Refresh()
     {
-        RefreshSilently();
+        _ = RefreshSilentlyAsync();
     }
 
-    partial void OnStatusFilterChanged(JobStatus? value) => RefreshSilently();
+    partial void OnStatusFilterChanged(JobStatus? value) => _ = RefreshSilentlyAsync();
 
     [RelayCommand]
     public void SetFilter(string? filter)
@@ -111,7 +140,7 @@ public partial class PrintQueueViewModel : ObservableObject
         if (Selected.Status is JobStatus.UncertainSpooled or JobStatus.OutcomeUnknown)
             return;
         await _queue.ReleaseAsync(Selected.JobId);
-        RefreshSilently();
+        _ = RefreshSilentlyAsync();
     }
 
     [RelayCommand]
@@ -119,7 +148,7 @@ public partial class PrintQueueViewModel : ObservableObject
     {
         if (Selected is null) return;
         await _queue.CancelAsync(Selected.JobId);
-        RefreshSilently();
+        _ = RefreshSilentlyAsync();
     }
 
     [RelayCommand]
@@ -128,7 +157,7 @@ public partial class PrintQueueViewModel : ObservableObject
         // Drop all terminal-failed jobs from the queue (operator-only).
         foreach (var j in await _queue.ListAsync(JobStatus.Failed))
             await _queue.CancelAsync(j.JobId);
-        RefreshSilently();
+        _ = RefreshSilentlyAsync();
     }
 
     /// <summary>
@@ -144,7 +173,7 @@ public partial class PrintQueueViewModel : ObservableObject
         if (Selected.Status is not (JobStatus.UncertainSpooled or JobStatus.OutcomeUnknown))
             return;
         await _queue.MarkResolvedByOperatorAsync(Selected.JobId);
-        RefreshSilently();
+        _ = RefreshSilentlyAsync();
     }
 
     /// <summary>
@@ -159,6 +188,6 @@ public partial class PrintQueueViewModel : ObservableObject
         if (Selected.Status is not (JobStatus.UncertainSpooled or JobStatus.OutcomeUnknown))
             return;
         await _queue.ReleaseAsync(Selected.JobId);
-        RefreshSilently();
+        _ = RefreshSilentlyAsync();
     }
 }
