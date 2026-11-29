@@ -321,7 +321,8 @@ public class ContractFixtureTests
         """;
 
         var envelope = JsonSerializer.Deserialize<ApiEnvelope<PendingJobsEnvelopeDto>>(fixture, WebJson);
-        var dto = envelope!.Data!.Jobs.Should().HaveCount(1).And.Subject[0];
+        envelope!.Data!.Jobs.Should().HaveCount(1);
+        var dto = envelope.Data.Jobs[0];
 
         // File-level fields are the legacy fallback (unchanged).
         dto.Copies.Should().Be(1);
