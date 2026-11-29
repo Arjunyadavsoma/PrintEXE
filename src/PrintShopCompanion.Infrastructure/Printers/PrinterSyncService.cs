@@ -23,6 +23,17 @@ public sealed class PrinterSyncService
     private readonly ILogger<PrinterSyncService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CancellationTokenRegistration _registration;
+    private readonly SemaphoreSlim _startOnce = new(1, 1);
+    private System.Threading.Timer? _periodicTimer;
+
+    /// <summary>
+    /// P0 hardening: the spooler change watcher is the fast trigger, but it can
+    /// be unavailable (disabled after an error, or missing on stripped Windows
+    /// SKUs). The dispatcher gate feeds on this inventory, so a slow 5-minute
+    /// re-sync (12 requests/hour — negligible vs the 150/min budget) keeps the
+    /// gate fresh even with no watcher. Idempotent server-side, always safe.
+    /// </summary>
+    private static readonly TimeSpan PeriodicSyncInterval = TimeSpan.FromMinutes(5);
 
     public PrinterSyncService(
         IPrinterService printers,
@@ -78,11 +89,19 @@ public sealed class PrinterSyncService
     /// </summary>
     public void Start(SpoolerChangeWatcher? watcher, CancellationToken ct)
     {
+        if (!_startOnce.Wait(0))
+        {
+            _logger.LogDebug("Printer sync already started — skipping duplicate start");
+            return;
+        }
         _ = SyncNowAsync(ct);
+        _periodicTimer = new System.Threading.Timer(
+            _ => _ = SyncNowAsync(CancellationToken.None),
+            null, PeriodicSyncInterval, PeriodicSyncInterval);
         if (watcher is null) return;
         _registration = ct.Register(() => watcher.PrintersChanged -= OnPrintersChanged);
         watcher.PrintersChanged += OnPrintersChanged;
-        _logger.LogDebug("Printer sync wired to spooler change events");
+        _logger.LogDebug("Printer sync wired to spooler change events (watcher + 5-min periodic)");
     }
 
     private void OnPrintersChanged(IReadOnlyList<string> names)

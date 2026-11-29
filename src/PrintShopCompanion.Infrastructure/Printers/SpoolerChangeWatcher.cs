@@ -54,7 +54,7 @@ public class SpoolerChangeWatcher : IDisposable
             if (!OperatingSystem.IsWindows()) return; // No-op elsewhere (tests run on Linux CI legs).
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
-            _thread = new Thread(() => RunLoop(ct))
+            _thread = new Thread(() => SafeRunLoop(ct))
             {
                 IsBackground = true,
                 Name = "SpoolerChangeWatcher",
@@ -80,6 +80,26 @@ public class SpoolerChangeWatcher : IDisposable
     }
 
     // ─────────────────── wait loop (virtual seams for tests) ───────────────────
+
+    /// <summary>
+    /// P0 hardening: RunLoop executes on a bare background thread where an
+    /// unhandled exception terminates the entire process. The watcher is an
+    /// OPTIONAL nicety — printer sync also runs at startup, on the
+    /// refresh_printers command, and on a periodic timer — so any failure here
+    /// degrades to 'watcher disabled', never 'app dead'.
+    /// </summary>
+    private void SafeRunLoop(CancellationToken ct)
+    {
+        try { RunLoop(ct); }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "Spooler change watcher failed and is now disabled (printing and sync continue)");
+        }
+        finally
+        {
+            lock (_startLock) IsRunning = false;
+        }
+    }
 
     internal void RunLoop(CancellationToken ct)
     {
@@ -189,7 +209,14 @@ public class SpoolerChangeWatcher : IDisposable
     public void Dispose() => Stop();
 
     // ─────────────────────────── winspool.drv P/Invoke ───────────────────────────
-    // Signatures per Microsoft Learn (FindFirstPrinterChangeNotificationW et al.).
+    // P0 fix (v0.7.18 crash, 2026-11-29 09:02 log): these APIs take NO string
+    // parameters, so Windows exports NO A/W variants — only the undecorated
+    // names exist in winspool.drv. The previous declaration requested the
+    // invented 'FindFirstPrinterChangeNotificationW'; on the shopkeeper's
+    // machine that raised EntryPointNotFoundException on the bare watcher
+    // thread and terminated the CLR ~5 s after startup (FTL, app closed).
+    // Regression gates: PInvokeExportNameTests (reflection, any OS) and
+    // SpoolerChangeWatcherStartupTests (real start on Windows).
 
     [Flags]
     internal enum PrinterEnum : uint
@@ -198,7 +225,7 @@ public class SpoolerChangeWatcher : IDisposable
         Connections = 0x00000004,
     }
 
-    [DllImport("winspool.drv", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "FindFirstPrinterChangeNotificationW")]
+    [DllImport("winspool.drv", SetLastError = true, EntryPoint = "FindFirstPrinterChangeNotification")]
     private static extern IntPtr FindFirstPrinterChangeNotification(PrinterEnum flags, uint fdwFilter, uint fdwOptions, IntPtr pPrinterNotifyOptions);
 
     [DllImport("winspool.drv", SetLastError = true)]
