@@ -205,6 +205,17 @@ public partial class App : Application
             // StartAsync is synchronous-safe (it doesn't use the Dispatcher)
             _host.StartAsync().Wait();
             Log.Information("DI host started");
+
+            // v0.7.20 (FIX: session persistence): HttpShopBackend.RefreshAsync
+            // rotates the single-use refresh token in memory only — the old
+            // code never persisted it, so the next launch found an expired
+            // access token + an already-used refresh token and skipped auto
+            // re-pairing. Persist every refreshed session from now on.
+            var sessionBackend = _host.Services.GetService<IShopBackend>() as HttpShopBackend;
+            if (sessionBackend is not null)
+            {
+                sessionBackend.SessionChanged += session => _ = PersistSessionAsync(session);
+            }
             // Phase 7: structured marker — the full DI graph was constructed
             // AND started. A failure anywhere in AddPrintShopCompanionInfrastructure
             // throws before this line and lands in the startup catch below.
@@ -983,16 +994,66 @@ public partial class App : Application
     /// Any failure leaves the device cleanly UNPAIRED (the caller then skips
     /// the cloud services) — never a half-paired state.
     /// </summary>
+    /// <summary>
+    /// v0.7.20: merge a (possibly rotated) shopkeeper session into the durable
+    /// credential store. Fire-and-forget by design — a persist failure must
+    /// never break the request that triggered the refresh; the next refresh
+    /// retries. Merges rather than replaces so a paired device token in the
+    /// same bundle is never wiped (the LoginViewModel lesson).
+    /// </summary>
+    private async Task PersistSessionAsync(PrintShopCompanion.Core.Models.ShopSession session)
+    {
+        try
+        {
+            var store = _host?.Services.GetService<ICredentialStore>();
+            if (store is null) return;
+            var existing = await store.LoadAsync();
+            await store.SaveAsync((existing ?? new PrintShopCompanion.Core.Models.StoredCredentials()) with { Session = session });
+            Log.Debug("Refreshed shopkeeper session persisted to the credential store");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to persist the refreshed shopkeeper session (will retry on next refresh)");
+        }
+    }
+
     private async Task<bool> TryAutoRepairPairingAsync()
     {
         if (_appCts is { IsCancellationRequested: true }) return false;
         try
         {
             var shopBackend = _host?.Services.GetService<IShopBackend>() as HttpShopBackend;
-            if (shopBackend is null || !shopBackend.IsAuthenticated)
+            if (shopBackend is null) return false;
+            if (!shopBackend.IsAuthenticated)
             {
-                Log.Information("Auto re-pair skipped: no valid shopkeeper session");
-                return false;
+                // v0.7.20 (FIX: the 'nothing syncs' report): the stored ACCESS
+                // token expires after 15 minutes — an app that sat closed
+                // overnight ALWAYS has an expired one. The old code bailed
+                // here ("no valid shopkeeper session") even though a live
+                // single-use REFRESH token sat on disk, so the device stayed
+                // unpaired forever. Restore the session + refresh it first;
+                // only a genuinely dead refresh token skips re-pairing.
+                try
+                {
+                    var creds = await _host!.Services.GetRequiredService<ICredentialStore>().LoadAsync();
+                    if (creds?.Session?.RefreshToken is { Length: > 0 } refresh)
+                    {
+                        shopBackend.RestoreSession(creds.Session);
+                        var refreshed = await shopBackend.RefreshAsync(refresh);
+                        await PersistSessionAsync(refreshed);
+                        Log.Information("Auto re-pair: refreshed the expired shopkeeper session — proceeding");
+                    }
+                    else
+                    {
+                        Log.Information("Auto re-pair skipped: no session and no refresh token on disk");
+                        return false;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Information("Auto re-pair skipped: the shopkeeper session and its refresh token are no longer valid ({Reason})", ex.Message);
+                    return false;
+                }
             }
             if (_host?.Services.GetService<IPrintShopBackend>() is not HttpPrintShopBackend printBackend)
             {

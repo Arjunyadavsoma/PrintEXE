@@ -40,6 +40,18 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
     }
 
     public bool IsAuthenticated => _session is not null && _session.AccessExpiresAt > DateTimeOffset.UtcNow;
+
+    /// <summary>
+    /// v0.7.20 (FIX: session persistence): fired whenever the session is
+    /// REFRESHED. The refresh token is single-use — RefreshAsync rotates it in
+    /// memory, and the old code never wrote the rotated token back to the
+    /// credential file. On the next launch the stored refresh token was
+    /// already-used ("Refresh token is invalid, expired, or already used"),
+    /// the session was dead and auto re-pairing was skipped. The App persists
+    /// the refreshed session through this event, so the NEXT launch always has
+    /// a live token pair.
+    /// </summary>
+    public event Action<ShopSession>? SessionChanged;
     public ShopkeeperUser? CurrentUser => _session?.User;
     public ShopInfo? CurrentShop => _shop;
 
@@ -91,6 +103,13 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
                 AccessExpiresAt = now.AddSeconds(900),  // backend doesn't return expiresIn on refresh; assume 15 min
                 IssuedAt = now
             };
+        // v0.7.20: surface the rotated (single-use) refresh token so the App
+        // persists it — otherwise the next launch retries an already-used
+        // token and the session dies. Concurrent 401s can race here; the first
+        // successful refresh wins and persists, a loser's exception is caught
+        // per-request and the request simply surfaces 401 (retried later).
+        try { SessionChanged?.Invoke(_session); }
+        catch (Exception ex) { _logger.LogWarning(ex, "SessionChanged subscriber failed (session still valid in memory)"); }
         return _session;
     }
 

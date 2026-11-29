@@ -92,6 +92,12 @@ public sealed class SocketIoRealtimeClient : IDisposable
         _socket.OnDisconnected += OnDisconnected;
         _socket.OnError += OnError;
 
+        // v0.7.20 (FIX: event forwarding): the HTTP fallback poller delivered
+        // jobs through ITS own JobDelivered event, but nothing forwarded it to
+        // THIS class's event — App.xaml.cs subscribes to the realtime client,
+        // so REST-delivered jobs never bumped the queue UI revision.
+        _poller.JobDelivered += record => JobDelivered?.Invoke(record);
+
         // Auth handshake responses
         _socket.On("auth-ok", response =>
         {
@@ -222,13 +228,38 @@ public sealed class SocketIoRealtimeClient : IDisposable
             // Pre-exchange the device token for a JWT so we can emit `auth`
             // immediately on connect.
             _currentJwt = await _backend.ExchangeDeviceTokenForJwtAsync();
-            await _socket.ConnectAsync();
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Initial Socket.IO connect failed; falling back to polling");
-            _poller.Start(_cts.Token);
+            // REST is still alive even when this exchange fails; the poller
+            // below is the delivery channel, and the socket auth refreshes
+            // via OnConnected whenever a connection lands.
+            _logger.LogWarning(ex, "JWT exchange for Socket.IO failed — REST fallback polling starts anyway");
         }
+
+        // v0.7.20 (P0 fix, the 'nothing syncs' field report): NEVER await the
+        // socket connect here. With the realtime endpoint unreachable (the
+        // printelyx proxy currently answers the Engine.IO/WebSocket handshake
+        // with the website's HTML), the client's reconnect loop
+        // (ReconnectionAttempts=int.MaxValue) retries forever WITHOUT throwing
+        // — the old code then never reached _poller.Start (it only started on
+        // an exception) and a paired device received NO jobs at all while its
+        // heartbeat kept saying "online". Connect in the background; if the
+        // channel ever comes back, OnConnected performs the auth emit.
+        _ = Task.Run(async () =>
+        {
+            try { await _socket.ConnectAsync(); }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Socket.IO connect failed (background reconnect loop continues)");
+            }
+        });
+
+        // The REST fallback poller now runs ALWAYS: 2 s while the socket is
+        // down (the only delivery channel), 15 s while it is live (a safety
+        // net for missed dispatches — guide §5.1 allows 10-15 s while up).
+        _poller.Start(_cts.Token, () => _socket.Connected);
+        _logger.LogInformation("REST fallback polling started (adaptive: 2 s offline / 15 s live)");
     }
 
     public async Task StopAsync()
@@ -369,9 +400,16 @@ internal sealed class DeviceRevokedPayload
 }
 
 /// <summary>
-/// HTTP long-poll fallback. Per the integration guide section 5.1, if
-/// Socket.IO is disconnected, PrintEXE polls GET /agents/jobs/pending every
-/// 2 seconds and claims the first job it can.
+/// REST job-delivery poll. Per the integration guide section 5.1, PrintEXE
+/// polls GET /agents/jobs/pending and claims the first job it can.
+///
+/// <para><b>v0.7.20:</b> this poller runs ALWAYS — not only as an exceptional
+/// fallback. The realtime channel (Socket.IO) is a latency optimization, not a
+/// dependency: when it is down the poller runs at 2 s and is the ONLY delivery
+/// channel (the field report of 2026-11-29: the proxy answered the socket
+/// handshake with HTML, no exception was thrown, the poller never started and
+/// a paired device received nothing). While the socket is live the poller
+/// idles at 15 s as a missed-dispatch safety net.</para>
 /// </summary>
 public sealed class HttpFallbackPoller : IDisposable
 {
@@ -380,6 +418,7 @@ public sealed class HttpFallbackPoller : IDisposable
     private readonly ILogger<HttpFallbackPoller> _logger;
     private CancellationTokenSource? _cts;
     private Task? _loop;
+    private Func<bool>? _isRealtimeConnected;
 
     public event Action<PrintJobRecord>? JobDelivered;
     public bool IsRunning => _loop is { IsCompleted: false };
@@ -391,12 +430,19 @@ public sealed class HttpFallbackPoller : IDisposable
         _logger = logger;
     }
 
-    public void Start(CancellationToken ct)
+    /// <param name="ct">Stops the poll loop when cancelled.</param>
+    /// <param name="isRealtimeConnected">Optional probe: while it reports
+    /// true the poller idles at 15 s; while false (or null) it polls at 2 s.</param>
+    public void Start(CancellationToken ct, Func<bool>? isRealtimeConnected = null)
     {
         if (IsRunning) return;
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _isRealtimeConnected = isRealtimeConnected;
         _loop = Task.Run(() => RunAsync(_cts.Token), _cts.Token);
     }
+
+    private static readonly TimeSpan OfflinePollInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RealtimeLivePollInterval = TimeSpan.FromSeconds(15);
 
     public void Stop()
     {
@@ -435,7 +481,13 @@ public sealed class HttpFallbackPoller : IDisposable
             {
                 _logger.LogWarning(ex, "HTTP poll iteration failed");
             }
-            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            // v0.7.20: adaptive cadence — 2 s while the realtime channel is
+            // down (sole delivery channel), 15 s while it is live (safety net
+            // for missed dispatches; the guide allows 10-15 s while up).
+            var delay = _isRealtimeConnected?.Invoke() == true
+                ? RealtimeLivePollInterval
+                : OfflinePollInterval;
+            await Task.Delay(delay, ct);
         }
         _logger.LogInformation("HTTP poll fallback stopped");
     }
