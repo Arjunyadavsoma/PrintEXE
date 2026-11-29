@@ -8,8 +8,11 @@ using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure;
 using PrintShopCompanion.Infrastructure.Backend;
+using PrintShopCompanion.Infrastructure.Commands;
 using PrintShopCompanion.Infrastructure.Diagnostics;
 using PrintShopCompanion.Infrastructure.Queue;
+using PrintShopCompanion.Infrastructure.Storage;
+using PrintShopCompanion.Infrastructure.Sync;
 using Serilog;
 using Serilog.Events;
 
@@ -99,6 +102,8 @@ public sealed class Worker : IHostedService
     private readonly SocketIoRealtimeClient _realtime;
     private readonly JobProcessor _processor;
     private readonly IOptions<StorageOptions> _storage;
+    private System.Threading.Timer? _heartbeatTimer;
+    private System.Threading.Timer? _commandPollTimer;
 
     public Worker(IServiceProvider services, IJobQueue queue, SocketIoRealtimeClient realtime, JobProcessor processor, IOptions<StorageOptions> storage)
     {
@@ -122,12 +127,83 @@ public sealed class Worker : IHostedService
         await _queue.ReplayInFlightAsync(cancellationToken);
         await _queue.PurgeTerminalAsync(_storage.Value.TerminalJobTtl, cancellationToken);
 
+        // Phase 11: full service parity with the WPF app. The worker used to
+        // start only realtime+processing, so remote commands were never
+        // polled, PDFs accumulated forever (no retention), shop sync never
+        // ran and the backend marked the device offline after 30s (no
+        // heartbeat).
+        var backendOpts = _services.GetRequiredService<IOptions<BackendOptions>>().Value;
+        _services.GetRequiredService<SyncEngine>().Start(cancellationToken);
+        _services.GetRequiredService<FileRetentionManager>().Start(cancellationToken);
+        Log.Information("Worker sync + retention started");
+
+        if (_backend is not null)
+        {
+            StartHeartbeatAndPolling(backendOpts, cancellationToken);
+        }
+        else
+        {
+            Log.Warning("Worker has no device token; heartbeat/command polling stay stopped until pairing");
+        }
+
         await _realtime.StartAsync(cancellationToken);
         await _processor.StartAsync(cancellationToken);
     }
 
+    /// <summary>Heartbeat (15s default) + command-poll fallback timers - same
+    /// cadence and circuit-breaker classes as the WPF app's cloud connection.</summary>
+    private void StartHeartbeatAndPolling(BackendOptions backendOpts, CancellationToken ct)
+    {
+        if (_backend is null) return;
+        var heartbeatInterval = backendOpts.HeartbeatInterval;
+        if (heartbeatInterval <= TimeSpan.Zero) heartbeatInterval = TimeSpan.FromSeconds(15);
+        _heartbeatTimer = new System.Threading.Timer(
+            async _ =>
+            {
+                try { await _backend.HeartbeatAsync(ct); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) when (ex is DeviceTokenRejectedException or DeviceDisabledException)
+                {
+                    // Permanent authorization failure: stop firing (no UI here
+                    // to re-pair); local queue processing continues.
+                    StopTimers();
+                    Log.Error("Worker heartbeat authorization failed - timers stopped: {Message}", ex.Message);
+                }
+                catch (Exception ex) { Log.Debug(ex, "Worker heartbeat tick failed (will retry)"); }
+            },
+            null, dueTime: TimeSpan.Zero, period: heartbeatInterval);
+
+        var pollInterval = backendOpts.PollFallbackInterval;
+        if (pollInterval <= TimeSpan.Zero) pollInterval = TimeSpan.FromSeconds(3);
+        var poller = _services.GetRequiredService<CommandPoller>();
+        _commandPollTimer = new System.Threading.Timer(
+            async _ =>
+            {
+                try { await poller.TickOnceAsync(ct); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) when (ex is DeviceTokenRejectedException or DeviceDisabledException)
+                {
+                    StopTimers();
+                    Log.Error("Worker command-poll authorization failed - timers stopped: {Message}", ex.Message);
+                }
+                catch (Exception ex) { Log.Debug(ex, "Worker command poll tick failed (will retry)"); }
+            },
+            null, dueTime: TimeSpan.FromSeconds(1), period: pollInterval);
+        Log.Information("Worker heartbeat + command polling started (interval={HeartbeatS}s/{PollS}s)",
+            (int)heartbeatInterval.TotalSeconds, (int)pollInterval.TotalSeconds);
+    }
+
+    private void StopTimers()
+    {
+        _heartbeatTimer?.Dispose();
+        _heartbeatTimer = null;
+        _commandPollTimer?.Dispose();
+        _commandPollTimer = null;
+    }
+
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        StopTimers();
         await _processor.StopAsync(cancellationToken);
         await _realtime.StopAsync();
     }

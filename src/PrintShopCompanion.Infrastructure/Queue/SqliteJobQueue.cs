@@ -1025,12 +1025,20 @@ using PrintShopCompanion.Infrastructure.Storage;
                        updated_at = @now,
                        next_attempt_at = NULL
                  WHERE job_id = @job_id
-                   AND status IN (@downloading, @rendering, @spooled);
+                   AND status IN (@downloading, @rendering, @spooled,
+                                  @failed, @uncertain, @unknown);
                 """;
             AddParam(cmd, "@pending", (int)JobStatus.Pending);
             AddParam(cmd, "@downloading", (int)JobStatus.Downloading);
             AddParam(cmd, "@rendering", (int)JobStatus.Rendering);
             AddParam(cmd, "@spooled", (int)JobStatus.Spooled);
+            // Phase 11: Failed = operator retry; UncertainSpooled/OutcomeUnknown =
+            // explicit operator reprint decision (duplicate-print acceptance is
+            // the operator's, never automatic - uncertain rows are excluded from
+            // ReplayInFlightAsync and from automatic reprocessing).
+            AddParam(cmd, "@failed", (int)JobStatus.Failed);
+            AddParam(cmd, "@uncertain", (int)JobStatus.UncertainSpooled);
+            AddParam(cmd, "@unknown", (int)JobStatus.OutcomeUnknown);
             AddParam(cmd, "@now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             AddParam(cmd, "@job_id", jobId);
             await cmd.ExecuteNonQueryAsync(ct);

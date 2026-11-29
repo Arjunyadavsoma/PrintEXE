@@ -7,6 +7,8 @@ using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure.Backend;  // ThisApp (internal, same assembly)
+using PrintShopCompanion.Infrastructure.Pdf;
+using PrintShopCompanion.Infrastructure.Storage;
 
 /// <summary>
 /// v1 contract §4 + §8 + Phase F (brief §D) — validates and executes a single
@@ -54,6 +56,7 @@ public sealed class CommandExecutor
     private readonly IPrintShopBackend _backend;
     private readonly IQueueController _queueController;   // Phase 3: pause/resume
     private readonly IOptionsMonitor<PrinterOptions> _printerOpts;
+    private readonly LocalStorageLayout _layout;
     private readonly ILogger<CommandExecutor> _logger;
 
     /// <summary>
@@ -71,6 +74,7 @@ public sealed class CommandExecutor
         IPrintShopBackend backend,
         IQueueController queueController,
         IOptionsMonitor<PrinterOptions> printerOpts,
+        LocalStorageLayout layout,
         ILogger<CommandExecutor> logger)
     {
         _printers = printers;
@@ -78,6 +82,7 @@ public sealed class CommandExecutor
         _backend = backend;
         _queueController = queueController;
         _printerOpts = printerOpts;
+        _layout = layout;
         _logger = logger;
     }
 
@@ -370,12 +375,19 @@ public sealed class CommandExecutor
 
         // 3. Enqueue the synthetic test job (durable; the JobProcessor submits
         // it to the spooler with the same safety invariants as ordinary jobs).
+        // Phase 11: generate the real test page and attach it - the job used to
+        // be enqueued with PdfUrl=null and the JobProcessor permanently fails
+        // null-URL jobs, so every remote test_print reported failure.
+        System.IO.Directory.CreateDirectory(_layout.JobsQueuedDir);
+        var testPdfPath = System.IO.Path.Combine(_layout.JobsQueuedDir, $"{testJobId}.pdf");
+        await TestPagePdf.WriteAsync(testPdfPath, ct);
         var record = new PrintJobRecord
         {
             JobId = testJobId,                       // stable id → idempotent on duplicate test_print commands
             ShopId = "",
             DeviceId = "",
             Title = "PrintShop Companion — Test Print",
+            LocalPdfPath = testPdfPath,
             PrinterName = selected.FullName,
             Copies = 1,
             Status = JobStatus.Pending,

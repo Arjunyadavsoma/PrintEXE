@@ -316,7 +316,11 @@ public sealed class JobProcessor : IQueueController
         }
 
         // 1. Download the PDF if we don't already have it cached.
-        if (job.PdfUrl is null)
+        // Phase 11: a job with a pre-materialized LocalPdfPath (remote
+        // test_print) is legitimate without a URL - it skips download and is
+        // still gated by the structural inspection below.
+        if (job.PdfUrl is null &&
+            (string.IsNullOrEmpty(job.LocalPdfPath) || !File.Exists(job.LocalPdfPath)))
         {
             await FailAsync(job, "Job has no PDF URL", permanent: true, ct);
             return;

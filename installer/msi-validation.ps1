@@ -627,7 +627,11 @@ try {
         if ($qh.Exit -eq 0) {
             $qSeedVerdict = "REAL encrypted queue DB created via the app's own EnqueueAsync: " +
                 (($qh.Output -split "`n" | Where-Object { $_ -match 'databaseSizeBytes|databaseHeader16Hex|integrityCheck|jobId|status' } | Select-Object -First 6) -join ' / ')
-            $headerProof = (Get-Content $qEncProof -Raw | ConvertFrom-Json).databaseHeader16Hex
+            # Header comes from the harness's own seed snapshot (pre-Phase-11
+            # bug: this read sqlcipher-queue-proof.json, a file nothing ever
+            # wrote - the throw landed in the catch, which deleted the freshly
+            # seeded queue.db and permanently broke scenario F).
+            $headerProof = (Get-Content $qSnapshot -Raw | ConvertFrom-Json).databaseHeader16Hex
             if ($headerProof -eq '53514C697465666F726D6174203300') { throw 'REAL queue.db came out PLAIN SQLite - encryption broken' }
         } elseif ($qh.Exit -eq 3) {
             $qSeedVerdict = 'BLOCKED: ' + $qh.Output.Trim()

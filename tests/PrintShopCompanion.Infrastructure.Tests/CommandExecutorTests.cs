@@ -45,7 +45,11 @@ public class CommandExecutorTests
         queueController = new FakeQueueController();
         var logger = new Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandExecutor>();
         var printerOpts = new FakeOptionsMonitor(new PrinterOptions());
-        return new CommandExecutor(printers, queue, backend, queueController, printerOpts, logger);
+        var layout = new PrintShopCompanion.Infrastructure.Storage.LocalStorageLayout(
+            Microsoft.Extensions.Options.Options.Create(
+                new PrintShopCompanion.Core.Options.StorageOptions()),
+            rootOverride: System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cmdexec-tests"));
+        return new CommandExecutor(printers, queue, backend, queueController, printerOpts, layout, logger);
     }
 
     /// <summary>Phase 3 — fake IQueueController for pause/resume command tests.</summary>
@@ -263,6 +267,13 @@ public class CommandExecutorTests
         queue.Jobs.Should().ContainKey(jobId);
         queue.Jobs[jobId].Status.Should().Be(JobStatus.Pending);
         queue.Jobs[jobId].Title.Should().Contain("Test Print");
+        // Phase 11 regression: the job must carry a REAL generated test page -
+        // PdfUrl=null + no LocalPdfPath used to be permanently failed by the
+        // JobProcessor ("Job has no PDF URL"), so remote test_print never printed.
+        queue.Jobs[jobId].LocalPdfPath.Should().NotBeNullOrEmpty(
+            "the test_print job must carry the generated test page");
+        File.Exists(queue.Jobs[jobId].LocalPdfPath).Should().BeTrue(
+            "the generated test page must exist on disk for the processor to reuse");
         doc.RootElement.GetProperty("authorizedBy").GetString().Should().Be("alice@shop");
         printers.SubmitCalls.Should().Be(0, "test_print MUST NOT call the spooler directly — it enqueues a durable job");
     }

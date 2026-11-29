@@ -142,6 +142,10 @@ public partial class LoginViewModel : ObservableObject
             // The device token is DPAPI-persisted by PairWithTicketAsync →
             // PairWithDeviceTokenAsync; we do NOT keep the ticket.
             PairingTicket = "";
+            // Phase 11 (P0 fix): pairing success must start the pipeline -
+            // previously only the startup-restore path did, so a fresh pairing
+            // produced a live-looking UI that processed no jobs until restart.
+            if (App.Current is App app) { await app.OnPairingSucceededAsync(); }
             _nav.NavigateTo("Overview");
         }
         catch (PairingTicketException ex)
@@ -189,6 +193,9 @@ public partial class LoginViewModel : ObservableObject
         try
         {
             await _printShopBackend.PairWithDeviceTokenAsync(DeviceToken.Trim());
+            // Phase 11 (P0 fix): see PairWithTicketAsync - start the pipeline
+            // on pairing success.
+            if (App.Current is App app) { await app.OnPairingSucceededAsync(); }
             _nav.NavigateTo("Overview");
         }
         catch (Exception ex)
@@ -235,6 +242,10 @@ public partial class LoginViewModel : ObservableObject
             var existing = await _store.LoadAsync();
             await _store.SaveAsync((existing ?? new StoredCredentials()) with { Session = session });
             _restoreState.Reset();
+            // Phase 11 (P0 fix): legacy sign-in starts the LOCAL pipeline only
+            // (session-only sign-in may be unpaired; the device-token cloud
+            // connection stays stopped until pairing, same as the startup task).
+            if (App.Current is App app) { await app.StartLocalPipelineAsync(); }
             _nav.NavigateTo("Overview");
         }
         catch (PrintShopApiException ex)

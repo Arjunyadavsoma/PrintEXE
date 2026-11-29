@@ -416,21 +416,7 @@ public partial class App : Application
                     // pipeline unconditionally, so a device with a dead token kept
                     // firing authenticated requests (and showed stale UI activity)
                     // before the restore verdict was in.
-                    var queue = _host.Services.GetRequiredService<IJobQueue>();
-                    await queue.ReplayInFlightAsync();
-                    _host.Services.GetRequiredService<JobProcessor>().StartAsync(_appCts.Token);
-                    Log.Information("JobProcessor started");
-
-                    var sync = _host.Services.GetRequiredService<SyncEngine>();
-                    sync.Start(_appCts.Token);
-                    Log.Information("SyncEngine started");
-
-                    // v0.5: Start the FileRetentionManager — deletes completed/failed
-                    // PDFs after 60 min (configurable). Runs on startup (catch-up from
-                    // crash) then every 60 seconds. Stopped via shared _appCts.Token.
-                    var retention = _host.Services.GetRequiredService<FileRetentionManager>();
-                    retention.Start(_appCts.Token);
-                    Log.Information("FileRetentionManager started");
+                    await StartLocalPipelineAsync();
 
                     if (!devicePaired)
                     {
@@ -696,8 +682,56 @@ public partial class App : Application
     /// is paired (<c>restored == true</c>); re-pairing through the Login screen
     /// should call this again.
     /// </summary>
+    // Phase 11 (P0 fix): the ONLY previous pipeline-start site was the
+    // startup-restore task - a fresh pairing navigated to Overview without
+    // starting JobProcessor/SyncEngine/FileRetentionManager, leaving a
+    // live-looking UI that processed no jobs until the next restart.
+    private int _pipelineStarted;
+    private int _cloudConnectionStarted;
+
+    /// <summary>Idempotently start the local pipeline (replay + JobProcessor +
+    /// SyncEngine + FileRetentionManager). Safe to call from both the startup
+    /// task and pairing/sign-in success.</summary>
+    internal async Task StartLocalPipelineAsync()
+    {
+        if (Interlocked.CompareExchange(ref _pipelineStarted, 1, 0) == 1)
+        {
+            Log.Debug("Local pipeline already started - skipping duplicate start");
+            return;
+        }
+        var queue = _host.Services.GetRequiredService<IJobQueue>();
+        await queue.ReplayInFlightAsync();
+        _host.Services.GetRequiredService<JobProcessor>().StartAsync(_appCts.Token);
+        Log.Information("JobProcessor started");
+
+        var sync = _host.Services.GetRequiredService<SyncEngine>();
+        sync.Start(_appCts.Token);
+        Log.Information("SyncEngine started");
+
+        // v0.5: Start the FileRetentionManager — deletes completed/failed
+        // PDFs after 60 min (configurable). Runs on startup (catch-up from
+        // crash) then every 60 seconds. Stopped via shared _appCts.Token.
+        var retention = _host.Services.GetRequiredService<FileRetentionManager>();
+        retention.Start(_appCts.Token);
+        Log.Information("FileRetentionManager started");
+    }
+
+    /// <summary>Called by LoginViewModel after successful DEVICE pairing:
+    /// starts the local pipeline AND the device-token cloud connection.</summary>
+    internal async Task OnPairingSucceededAsync()
+    {
+        await StartLocalPipelineAsync();
+        await StartCloudConnectionAsync();
+        await TryRotateStaleCredentialAsync();
+    }
+
     private async Task StartCloudConnectionAsync()
     {
+        if (Interlocked.CompareExchange(ref _cloudConnectionStarted, 1, 0) == 1)
+        {
+            Log.Debug("Cloud connection already started - skipping duplicate start");
+            return;
+        }
         try
         {
             var realtime = _host.Services.GetRequiredService<SocketIoRealtimeClient>();

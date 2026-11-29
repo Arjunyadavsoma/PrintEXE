@@ -106,6 +106,10 @@ public partial class PrintQueueViewModel : ObservableObject
     private async Task RetryAsync()
     {
         if (Selected is null) return;
+        // Phase 11: uncertain outcomes require the explicit Reprint/reconcile
+        // decision (possible duplicate physical print) - never a plain retry.
+        if (Selected.Status is JobStatus.UncertainSpooled or JobStatus.OutcomeUnknown)
+            return;
         await _queue.ReleaseAsync(Selected.JobId);
         RefreshSilently();
     }

@@ -131,6 +131,44 @@ public class SqliteJobQueueTests : IDisposable
     }
 
     [Fact]
+    public async Task ReleaseAsync_returns_a_Failed_job_to_Pending_for_operator_retry()
+    {
+        // Phase 11 P0 regression: operator Retry on a Failed job used to be a
+        // silent no-op (ReleaseAsync only matched downloading/rendering/spooled),
+        // leaving permanently-stuck jobs with a button that did nothing.
+        await _queue.EnqueueAsync(MakeJob("J-failed", "Failed"));
+        await _queue.DequeueAsync(); // Pending -> Downloading (MarkFailed WHERE clause)
+        await _queue.MarkFailedAsync("J-failed", "printer offline", permanent: true, CancellationToken.None);
+        (await _queue.ListAsync()).Single(j => j.JobId == "J-failed")
+            .Status.Should().Be(JobStatus.Failed);
+
+        await _queue.ReleaseAsync("J-failed", CancellationToken.None);
+
+        var released = await _queue.DequeueAsync();
+        released.Should().NotBeNull("the Failed job must be releasable back to Pending by explicit operator action");
+        released!.JobId.Should().Be("J-failed");
+    }
+
+    [Fact]
+    public async Task ReleaseAsync_allows_explicit_operator_reprint_of_uncertain_jobs()
+    {
+        // Phase 11 P0 regression: Reprint on UncertainSpooled/OutcomeUnknown was
+        // a silent no-op. These states still REQUIRE the operator decision (they
+        // stay excluded from ReplayInFlightAsync and automatic reprocessing) -
+        // ReleaseAsync is the operator's explicit "accept possible duplicate
+        // print" path, so it must actually release them.
+        await _queue.EnqueueAsync(MakeJob("J-reprint", "Reprint"));
+        await _queue.DequeueAsync();
+        await _queue.MarkUncertainAsync("J-reprint", "spooler purged before confirmation", CancellationToken.None);
+
+        await _queue.ReleaseAsync("J-reprint", CancellationToken.None);
+
+        var released = await _queue.DequeueAsync();
+        released.Should().NotBeNull("the UncertainSpooled job must be releasable by explicit operator reprint");
+        released!.JobId.Should().Be("J-reprint");
+    }
+
+    [Fact]
     public async Task ReplayInFlight_does_not_reset_UncertainSpooled_or_OutcomeUnknown()
     {
         // SAFETY INVARIANT (PrintJobRecord.cs UncertainSpooled doc + docs/AUDIT.md §5 bug #3):

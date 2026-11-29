@@ -122,7 +122,7 @@ public sealed class SocketIoRealtimeClient : IDisposable
             try
             {
                 var dto = ev.GetValue<PrintJobDto>();
-                var record = MapDtoToRecord(dto, _backend.CurrentShop?.Id);
+                var record = MapDtoToRecord(dto, _backend.CurrentShop?.Id, _backend.CurrentDevice?.DeviceId);
                 // Decision D-12 — shop-ownership defense in depth. The backend
                 // scopes dispatches to our shop; if a payload ever names a
                 // different shop, refuse to enqueue it.
@@ -295,13 +295,14 @@ public sealed class SocketIoRealtimeClient : IDisposable
         payloadAgentId == _backend.ServerAgentId ||
         payloadAgentId == ThisApp.DeviceId.ToString("N");
 
-    private PrintJobRecord MapDtoToRecord(PrintJobDto dto, string? knownShopId) => new()
+    // internal static for Infrastructure.Tests regression coverage (Phase 11).
+    internal static PrintJobRecord MapDtoToRecord(PrintJobDto dto, string? knownShopId, string? knownDeviceId) => new()
     {
         JobId = dto.JobId,
         // Decision D-12: stamp the device's shop id so every record carries its
         // owner (the Phase 0 audit found ShopId was always empty here).
         ShopId = knownShopId ?? "",
-        DeviceId = _backend.CurrentDevice?.DeviceId ?? "",
+        DeviceId = knownDeviceId ?? "",
         Title = dto.Filename,
         PrinterName = null,
         Copies = dto.Copies,
@@ -310,7 +311,10 @@ public sealed class SocketIoRealtimeClient : IDisposable
         Color = dto.ColorMode == "color",
         Duplex = dto.Duplex,
         PdfUrl = Uri.TryCreate(dto.DownloadUrl, UriKind.Absolute, out var u) ? u : null,
-        PdfSha256 = null,
+        // Phase 11: carry the backend's expected SHA-256 (was hardcoded null,
+        // which disabled download verification for every socket-dispatched
+        // job; the HTTP poll path already mapped it).
+        PdfSha256 = dto.PdfSha256,
         Status = JobStatus.Pending,
         AttemptCount = 0,
         CreatedAt = DateTimeOffset.UtcNow,
