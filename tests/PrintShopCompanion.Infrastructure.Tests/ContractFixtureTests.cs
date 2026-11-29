@@ -311,7 +311,7 @@ public class ContractFixtureTests
                   "pageRange": "1-2,5"
                 },
                 "taskDownloadUrl": "https://storage.example.com/signed/task?sig=y",
-                "taskPdfSha256": "b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8"
+                "taskPdfSha256": "b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9b2c3d4e5f6a7b8a9"
               }
             ],
             "failedJobs": [],

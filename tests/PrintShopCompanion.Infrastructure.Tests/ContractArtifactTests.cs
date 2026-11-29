@@ -51,7 +51,7 @@ public class ContractArtifactTests
     public void Artifact_declares_the_expected_contract_version()
     {
         using var doc = JsonDocument.Parse(ArtifactJson);
-        doc.RootElement.GetProperty("contractVersion").GetString().Should().Be("1.1");
+        doc.RootElement.GetProperty("contractVersion").GetString().Should().Be("1.2");
     }
 
     [Fact]

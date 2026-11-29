@@ -83,7 +83,8 @@ public class SumatraPrintSettingsTests
     [Fact]
     public void BuildPrintSettings_paper_size()
     {
-        SumatraPdfPrinter.BuildPrintSettings(1, null, null, "a4", null).Should().Be("1x,paper=a4");
+        SumatraPdfPrinter.BuildPrintSettings(1, null, null, "a4", null).Should().Be("1x,paper=A4");
+        SumatraPdfPrinter.BuildPrintSettings(1, null, null, "letter", null).Should().Be("1x,paper=Letter");
     }
 
     [Theory]
@@ -100,6 +101,6 @@ public class SumatraPrintSettingsTests
     public void BuildPrintSettings_full_combo_order_is_stable()
     {
         var s = SumatraPdfPrinter.BuildPrintSettings(2, "1,4-6", false, "a4", "horizontal");
-        s.Should().Be("2x,1,4-6,monochrome,paper=a4,duplexlong");
+        s.Should().Be("2x,1,4-6,monochrome,paper=A4,duplexlong");
     }
 }
