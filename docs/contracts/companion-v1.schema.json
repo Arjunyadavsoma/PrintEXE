@@ -1365,6 +1365,7 @@
       "device.disabled",
       "device.enabled",
       "device.token_rotated",
+      "device.kicked",
       "sync.pushed",
       "queue.updated",
       "task.claimed",

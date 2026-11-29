@@ -500,6 +500,12 @@ public partial class App : Application
             // Auto-start (synchronous — safe)
             try { _host.Services.GetRequiredService<AutoStartService>().SyncFromOptions(); } catch { }
 
+            // Phase 3 (integration program): after Windows sleep/wake, sockets
+            // are often half-dead and the OS has stalled timers — force a clean
+            // reconnect instead of waiting for the reconnect backoff. The REST
+            // poll loop self-heals (its Task.Delay simply resumes).
+            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
             // Update check (fire-and-forget but tracked for shutdown)
             _updateCheckTask = Task.Run(async () =>
             {
@@ -1263,6 +1269,26 @@ public partial class App : Application
         _disabledRecoveryTimer = null;
     }
 
+    /// <summary>Phase 3 (integration program): on system RESUME from sleep,
+    /// force a clean socket reconnect — a post-sleep socket is often half-dead
+    /// and the engine's backoff can take up to 30s to notice.</summary>
+    private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+        Log.Information("System resumed from sleep — forcing immediate realtime reconnect");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (_realtimeClient is not null) await _realtimeClient.ForceReconnectAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Post-resume reconnect failed (the reconnect backoff will retry)");
+            }
+        });
+    }
+
     /// <summary>Phase 2 (integration program): stop ALL cloud activity — the
     /// timers AND the realtime client (socket + REST job poller). Used by both
     /// circuit breakers. A revoked/disabled device must stop LISTENING too, or
@@ -1343,6 +1369,10 @@ public partial class App : Application
         // 1. Release mutex FIRST so another instance can launch immediately
         //    while we clean up in the background.
         try { _singleInstance?.Dispose(); Log.Information("Mutex released"); } catch { }
+
+        // 1b. Detach the system power-mode hook (SystemEvents would otherwise
+        //     keep the process referenced).
+        try { Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
 
         // 2. Signal ALL background work to stop
         try { _appCts?.Cancel(); Log.Information("Cancellation requested"); } catch { }

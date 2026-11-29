@@ -322,6 +322,20 @@ public sealed class SocketIoRealtimeClient : IDisposable
         _poller.Stop();
     }
 
+    /// <summary>
+    /// Phase 3 (integration program): force a clean disconnect + reconnect
+    /// (used after Windows sleep/wake — a post-resume socket is often
+    /// half-dead, and waiting for the engine's backoff costs up to 30s).
+    /// OnConnected re-emits the `auth` handshake.
+    /// </summary>
+    public async Task ForceReconnectAsync()
+    {
+        try { await _socket.DisconnectAsync(); }
+        catch (Exception ex) { _logger.Debug(ex, "ForceReconnect: disconnect failed (continuing)"); }
+        try { await _socket.ConnectAsync(); }
+        catch (Exception ex) { _logger.Debug(ex, "ForceReconnect: connect failed (the reconnect backoff will retry)"); }
+    }
+
     private Uri BuildUri()
     {
         var o = _opts.CurrentValue;
