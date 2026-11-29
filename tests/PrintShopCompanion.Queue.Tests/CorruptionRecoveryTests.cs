@@ -59,7 +59,15 @@ public class CorruptionRecoveryTests : IDisposable
         };
 
     private LocalStorageLayout NewLayout() =>
-        new(Options.Create(new StorageOptions()), rootOverride: _root);
+        // Phase 11 fix (run 46214603330): the migration tests simulated a
+        // v0.4.7 legacy DB in the REAL %APPDATA% legacy path (legacyRootOverride
+        // was left null, so LegacyRoot resolved to the actual per-user folder),
+        // where parallel test classes and runner leftovers hold file locks -
+        // a non-hermetic test sharing state with the machine. Point the legacy
+        // root into the temp dir too; LocalStorageLayout was built for this.
+        new(Options.Create(new StorageOptions()),
+            legacyRootOverride: Path.Combine(_root, "legacy"),
+            rootOverride: _root);
 
     private SqliteJobQueue NewQueue(DatabaseRecoveryState? state = null, string? dbPath = null)
     {
