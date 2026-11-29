@@ -426,7 +426,8 @@ public sealed class JobProcessor : IQueueController
         JobStatusReport claim;
         try
         {
-            claim = await _backend.ReportJobStatusAsync(job.JobId, "printing", printerName, errorMessage: null, ct);
+            claim = await _backend.ReportJobStatusAsync(job.JobId, "printing", printerName, errorMessage: null,
+                attempt: job.AttemptCount + 1, ct);
         }
         catch (Exception ex)
         {
@@ -463,7 +464,8 @@ public sealed class JobProcessor : IQueueController
                 try
                 {
                     await _backend.ReportJobStatusAsync(job.JobId, "needs_review", printerName,
-                        errorMessage: "Device restarted before the spooler result could be determined", ct);
+                        errorMessage: "Device restarted before the spooler result could be determined",
+                        attempt: job.AttemptCount + 1, ct);
                 }
                 catch (Exception ex)
                 {
@@ -548,7 +550,8 @@ public sealed class JobProcessor : IQueueController
             try
             {
                 await _backend.ReportJobStatusAsync(job.JobId, "needs_review", printerName,
-                    errorMessage: "Spooler did not confirm physical print within timeout — outcome uncertain", ct);
+                    errorMessage: "Spooler did not confirm physical print within timeout — outcome uncertain",
+                    attempt: job.AttemptCount + 1, ct);
             }
             catch { /* swallow — already marked uncertain locally */ }
             return;
@@ -583,7 +586,8 @@ public sealed class JobProcessor : IQueueController
         {
             try
             {
-                await _backend.ReportJobStatusAsync(job.JobId, "completed", printerName, errorMessage: null, ct);
+                await _backend.ReportJobStatusAsync(job.JobId, "completed", printerName, errorMessage: null,
+                    attempt: job.AttemptCount + 1, ct);
                 await _queue.MarkReportedPrintedAsync(job.JobId, ct);
                 reported = true;
                 _logger.LogInformation("Reported completed to backend (attempt {Attempt})", attempt);
@@ -617,7 +621,8 @@ public sealed class JobProcessor : IQueueController
         try
         {
             var printerName = _options.Value.SelectedPrinter ?? "(default)";
-            await _backend.ReportJobStatusAsync(job.JobId, "failed", printerName, errorMessage: error, ct);
+            await _backend.ReportJobStatusAsync(job.JobId, "failed", printerName, errorMessage: error,
+                attempt: job.AttemptCount + 1, ct);
         }
         catch (Exception ex)
         {

@@ -490,6 +490,60 @@ public sealed class AgentJobStatusRequestDto
 
     [JsonPropertyName("lastError")]
     public string? LastError { get; init; }
+
+    /// <summary>§6.5 idempotency key ({job}:{attempt}:{status}, 24 h cache).
+    /// Serialized only when set (JsonWrite omits nulls).</summary>
+    [JsonPropertyName("attempt")]
+    public int? Attempt { get; init; }
+}
+
+/// <summary>POST /shop/printers/sync request (guide §4.4). Field names are the
+/// exact wire contract — systemName is required (1..200), everything else is
+/// merged/optional server-side.</summary>
+public sealed class PrinterSyncRequestDto
+{
+    [JsonPropertyName("printers")]
+    public required IReadOnlyList<PrinterSyncPrinterDto> Printers { get; init; }
+}
+
+public sealed class PrinterSyncPrinterDto
+{
+    [JsonPropertyName("systemName")]
+    public required string SystemName { get; init; }
+
+    [JsonPropertyName("displayName")]
+    public string? DisplayName { get; init; }
+
+    [JsonPropertyName("printerUuid")]
+    public string? PrinterUuid { get; init; }
+
+    [JsonPropertyName("supportsColor")]
+    public bool SupportsColor { get; init; }
+
+    [JsonPropertyName("supportsDuplex")]
+    public bool SupportsDuplex { get; init; }
+
+    [JsonPropertyName("paperSizes")]
+    public IReadOnlyList<string> PaperSizes { get; init; } = Array.Empty<string>();
+
+    [JsonPropertyName("paths")]
+    public IReadOnlyList<PrinterSyncPathDto> Paths { get; init; } = Array.Empty<PrinterSyncPathDto>();
+}
+
+public sealed class PrinterSyncPathDto
+{
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("uri")]
+    public required string Uri { get; init; }
+
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    /// <summary>§4.4 example shows an empty capabilities object — send exactly that.</summary>
+    [JsonPropertyName("capabilities")]
+    public Dictionary<string, object?> Capabilities { get; init; } = new();
 }
 
 /// <summary>

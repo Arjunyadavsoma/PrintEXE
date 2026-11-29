@@ -147,12 +147,29 @@ public interface IPrintShopBackend
     /// <para>For <c>"failed"</c>, set <paramref name="errorMessage"/> to a
     /// short description (e.g. "paper jam").</para>
     /// </summary>
+    /// <param name="attempt">
+    /// §6.5 idempotency key component: the server caches
+    /// <c>{jobId}:{attempt}:{status}</c> for 24 h — a replayed report (e.g. after
+    /// a crash) with the SAME attempt returns <c>applied:false, idempotent:true</c>
+    /// instead of re-applying the transition. Pass the job's persisted local
+    /// attempt counter + 1; null omits the field (pre-contract behaviour).
+    /// </param>
     Task<JobStatusReport> ReportJobStatusAsync(
         string jobId,
         string status,
         string? printerName,
         string? errorMessage,
+        int? attempt = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// POST /api/v1/shop/printers/sync (guide §4.4) — report the local printer
+    /// inventory with WINDOWS_QUEUE paths. This drives the SaaS dispatcher gate:
+    /// a job whose printer has no WINDOWS_QUEUE path from an online+enabled PC
+    /// agent is NOT dispatched to /agents/jobs/pending. Idempotent server-side
+    /// (merge by printerUuid, then (shopId, systemName)).
+    /// </summary>
+    Task SyncPrintersAsync(IReadOnlyList<PrinterInventoryEntry> printers, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Durable receipt acknowledgement — confirms that the PDF has been

@@ -78,3 +78,58 @@ windows-build 46160668078: **SUCCESS** (all suites green incl. the 16 new tests)
 ## 19. Final release-readiness assessment
 
 **PARTIALLY READY.** The encrypted local-data layer is now genuinely verified (real operations, real encryption proofs, real recovery). Release remains gated on: (a) the real-backend integration path (BLOCKED on credentials), (b) the confirming matrix run, (c) the standing 10.2 items (Win10/11 desktop pass, code signing). No release or tag was created.
+
+---
+
+## 20. Phase 11 addendum — confirming run PASSED (2026-11-29)
+
+The remaining Phase 10.3 gate — the confirming matrix run with the bounded
+post-write-lock retry (`70b915c`) — is now closed, with a corrected root cause.
+
+### 20.1 Root-cause correction (the "AV extended-scan lock" hypothesis is RETRACTED)
+
+Run 46170287657 (`70b915c`) proved the lock survives all five backoff attempts
+(4/8/16/32 s ≈ 70 s total) and reproduces at the identical raw `CreateFile` call —
+not antivirus behaviour. The real mechanism is a **deterministic self-collision**:
+`QueueHarness`'s snapshot read used `File.OpenRead` (`FileShare.Read`), which
+conflicts with the **write access held by the harness process's own pooled SQLite
+connections** on `queue.db`. `ClearAllPools` in the catch released the handles, the
+next attempt re-created the pool, and the header read failed again — matching every
+observation from runs 46160668069 … 46167832208 (dbExists=True, size 32768, zero
+companion processes). Fix: `c0fc700` (tolerant `FileShare.ReadWrite | Delete`).
+
+### 20.2 Two further harness defects found and fixed once the seed finally ran
+
+1. `verify` read the seed snapshot with `GetProperty("Status") ?? GetProperty("status")`
+   — `JsonElement.GetProperty` **throws** on a missing key, so the fallback never
+   evaluated (the seed emits lowercase `status`). Fix `d812613` (TryGetProperty chains).
+2. `RunVerify`/`RunIntegrity` hand-built the SQLite connection string; the SQLCipher
+   key (`x'<64 hex chars>'`) contains single quotes that broke the parser
+   (`ArgumentException` at index 85 = the password position). Fix `b004231`
+   (compose via `SqliteConnectionStringBuilder`, as production does).
+3. Adjacent non-hermetic test fixed: `CorruptionRecoveryTests` wrote its simulated
+   v0.4.7 legacy DB into the REAL `%APPDATA%` legacy path (fix `cba32f3`).
+
+### 20.3 Confirming evidence — run 46214603392 (commit `b004231`): SUCCESS
+
+**Scenario F: VERIFIED.** Machine-readable comparison, harness exit 0:
+key fingerprint continuity=True · still SQLCipher-encrypted=True · jobs 2→2
+(pending stay pending, printed stay printed, no duplicates/loss) · PDFs
+byte-identical · `PRAGMA integrity_check=ok` · upgraded app launch alive
+(WS 117 MB), graceful shutdown. Evidence files `f-pre-upgrade-snapshot.json`
++ `f-post-upgrade-verify.json` in the run's `msi-validation-evidence` artifact.
+
+Full matrix: **13 VERIFIED + 2 PARTIALLY VERIFIED**:
+- SQLCIPHER — PARTIALLY VERIFIED (honest): provider + DPAPI-retrieval + encryption
+  enforcement + real harness materialization (header `0D70B22F…`, not the plain
+  SQLite magic) all proven; the plain-file REFUSAL path requires a paired session
+  and stays delegated to the Phase 9 fatal-path suite.
+- G — PARTIALLY VERIFIED (the standing 10.2 limitation: refusal proven by
+  registration absence; msiexec exit code not observable via the standard-user hand-off).
+
+### 20.4 Updated Phase 10.3 verdict
+
+The encrypted local-data layer and its upgrade preservation are **VERIFIED on real
+Windows runners** (runs 46214603392 + 46215748980 re-confirmation for `cba32f3`).
+Remaining blockers are unchanged and external: real-backend integration (no test-shop
+credentials), Win10/11 desktop + physical-printer evidence, code signing.

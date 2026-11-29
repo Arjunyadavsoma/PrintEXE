@@ -137,6 +137,13 @@ public sealed class Worker : IHostedService
         _services.GetRequiredService<FileRetentionManager>().Start(cancellationToken);
         Log.Information("Worker sync + retention started");
 
+        // Phase 12 (guide §4.4): dispatcher-gate inventory feed, same as the app.
+        var spoolerWatcher = _services.GetRequiredService<PrintShopCompanion.Infrastructure.Printers.SpoolerChangeWatcher>();
+        spoolerWatcher.Start();
+        _services.GetRequiredService<PrintShopCompanion.Infrastructure.Printers.PrinterSyncService>()
+            .Start(spoolerWatcher, cancellationToken);
+        Log.Information("Worker printer inventory sync started");
+
         if (_backend is not null)
         {
             StartHeartbeatAndPolling(backendOpts, cancellationToken);

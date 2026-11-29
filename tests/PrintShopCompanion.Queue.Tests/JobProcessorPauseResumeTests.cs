@@ -180,7 +180,8 @@ public class JobProcessorPauseResumeTests
         public Task<TokenRotationResult> RotateDeviceTokenAsync(CancellationToken ct = default)
             => throw new NotImplementedException();
         public Task<IReadOnlyList<PrintJobRecord>> FetchPendingJobsAsync(CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<JobStatusReport> ReportJobStatusAsync(string jobId, string status, string? lastError = null, string? printerName = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<JobStatusReport> ReportJobStatusAsync(string jobId, string status, string? lastError = null, string? printerName = null, int? attempt = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task SyncPrintersAsync(System.Collections.Generic.IReadOnlyList<PrintShopCompanion.Core.Models.PrinterInventoryEntry> printers, CancellationToken ct = default) => Task.CompletedTask;
         public Task<ReceiptAcknowledgement> MarkJobReceivedAsync(string jobId, string checksum, long fileSize, DateTimeOffset receivedAt, CancellationToken ct = default) => throw new NotImplementedException();
         public Task LogoutAsync() => Task.CompletedTask;
         public Task<SyncPullResult> SyncPullAsync(string? cursor, int limit, CancellationToken ct = default) => throw new NotImplementedException();

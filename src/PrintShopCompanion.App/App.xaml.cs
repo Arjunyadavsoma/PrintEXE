@@ -730,6 +730,15 @@ public partial class App : Application
         _host.Services.GetRequiredService<JobProcessor>().StartAsync(_appCts.Token);
         Log.Information("JobProcessor started");
 
+        // Phase 12 (guide §4.4/§11.4): report the printer inventory to the SaaS
+        // (dispatcher-gate feed) at startup and whenever the local printer set
+        // changes. Without this the device pairs fine but never receives jobs.
+        var printerSync = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Printers.PrinterSyncService>();
+        var spoolerWatcher = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Printers.SpoolerChangeWatcher>();
+        spoolerWatcher.Start();
+        printerSync.Start(spoolerWatcher, _appCts.Token);
+        Log.Information("PrinterSyncService started");
+
         var sync = _host.Services.GetRequiredService<SyncEngine>();
         sync.Start(_appCts.Token);
         Log.Information("SyncEngine started");

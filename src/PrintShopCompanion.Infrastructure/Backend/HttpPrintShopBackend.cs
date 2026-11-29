@@ -619,7 +619,8 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     /// it first, the response has <c>skipped:true</c>.
     /// </summary>
     public async Task<JobStatusReport> ReportJobStatusAsync(
-        string jobId, string status, string? printerName, string? errorMessage, CancellationToken ct = default)
+        string jobId, string status, string? printerName, string? errorMessage,
+        int? attempt = null, CancellationToken ct = default)
     {
         EnsureAuthenticated();
         var url = ApiUrl($"agents/jobs/{jobId}/status");
@@ -631,6 +632,9 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             // with 400 VALIDATION_ERROR.
             PrinterName = TruncateForWire(printerName, 200),
             LastError = TruncateForWire(errorMessage, 500),
+            // Guide §6.5: crash-replayed reports with the same attempt are
+            // de-duplicated server-side (24 h cache) instead of re-applying.
+            Attempt = attempt,
         };
         using var req = new HttpRequestMessage(HttpMethod.Post, url)
         {
@@ -657,6 +661,54 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             Applied: dto?.Applied ?? false,
             Skipped: dto?.Skipped ?? false,
             Reason: dto?.Reason);
+    }
+
+    /// <summary>
+    /// POST /api/v1/shop/printers/sync (guide §4.4) — the dispatcher-gate feed.
+    /// The response body is not part of the documented contract, so it is only
+    /// validated as a success envelope and logged at debug level (no field of
+    /// it is mapped — nothing was invented).
+    /// </summary>
+    public async Task SyncPrintersAsync(IReadOnlyList<PrinterInventoryEntry> printers, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("shop/printers/sync");
+        var body = new PrinterSyncRequestDto
+        {
+            Printers = printers.Select(p => new PrinterSyncPrinterDto
+            {
+                SystemName = TruncateForWire(p.SystemName, 200) ?? "printer",
+                DisplayName = TruncateForWire(p.DisplayName, 200),
+                PrinterUuid = p.PrinterUuid,
+                SupportsColor = p.SupportsColor,
+                SupportsDuplex = p.SupportsDuplex,
+                PaperSizes = p.PaperSizes,
+                Paths = p.Paths.Select(path => new PrinterSyncPathDto
+                {
+                    Kind = path.Kind,
+                    Uri = path.Uri,
+                    Status = path.Status,
+                }).ToArray(),
+            }).ToArray(),
+        };
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(body, JsonWrite),
+                System.Text.Encoding.UTF8,
+                "application/json")
+        };
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            throw new DeviceTokenRejectedException("Device token rejected by backend");
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<JsonElement>>(Json, ct);
+        if (envelope is { Success: false })
+            throw new InvalidOperationException("Printer sync rejected by backend");
+        _logger.LogDebug("Printer sync accepted for {Count} printers", printers.Count);
     }
 
     /// <summary>

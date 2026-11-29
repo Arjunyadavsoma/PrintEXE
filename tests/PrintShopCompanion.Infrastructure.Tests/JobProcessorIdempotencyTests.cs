@@ -97,7 +97,9 @@ public class JobProcessorIdempotencyTests
             => throw new NotImplementedException();
         public Task<IReadOnlyList<PrintJobRecord>> FetchPendingJobsAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<PrintJobRecord>>(new List<PrintJobRecord>());
-        public Task<JobStatusReport> ReportJobStatusAsync(string jobId, string status, string? printerName, string? errorMessage, CancellationToken ct = default)
+        public Task SyncPrintersAsync(System.Collections.Generic.IReadOnlyList<PrintShopCompanion.Core.Models.PrinterInventoryEntry> printers, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<JobStatusReport> ReportJobStatusAsync(string jobId, string status, string? printerName, string? errorMessage, int? attempt = null, CancellationToken ct = default)
         {
             ReportCount++;
             ReportCalledWithPrinting = status == "printing";
@@ -179,7 +181,7 @@ public class JobProcessorIdempotencyTests
         printed.Should().BeTrue();
         await q.MarkPrintedAsync(one!.JobId, DateTimeOffset.UtcNow, sub.SpoolerJobId!.Value, cts.Token);
         // v0.4.7+ contract: status is the string "completed" or "failed" or "printing"
-        await be.ReportJobStatusAsync(one.JobId, "completed", printerName: null, errorMessage: null, cts.Token);
+        await be.ReportJobStatusAsync(one.JobId, "completed", printerName: null, errorMessage: null, attempt: 1, cts.Token);
         await q.MarkReportedPrintedAsync(one.JobId, cts.Token);
 
         be.ReportCalledWithCompleted.Should().BeTrue();

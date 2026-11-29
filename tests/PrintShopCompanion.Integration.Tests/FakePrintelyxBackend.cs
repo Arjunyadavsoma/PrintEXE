@@ -36,9 +36,16 @@ public sealed class FakePrintelyxBackend : IDisposable
     private readonly object _lock = new();
     private readonly WebApplication _app;
     private readonly List<(string JobId, string Status, string? Printer, string? Error)> _statusLog = new();
+    private readonly List<(string JobId, int? Attempt)> _statusAttempts = new();
+    private readonly List<string> _printerSyncBodies = new();
 
     public string BaseUrl { get; private set; } = "";
     public IReadOnlyList<(string JobId, string Status, string? Printer, string? Error)> StatusLog => _statusLog;
+    /// <summary>Phase 12: captured (jobId, attempt) pairs from status reports —
+    /// asserts the §6.5 idempotency key actually goes over the wire.</summary>
+    public IReadOnlyList<(string JobId, int? Attempt)> StatusAttempts => _statusAttempts;
+    /// <summary>Phase 12: raw JSON bodies of POST /shop/printers/sync calls.</summary>
+    public IReadOnlyList<string> PrinterSyncBodies => _printerSyncBodies;
 
     public static byte[] TestPdfBytes => PrintShopCompanion.Infrastructure.Pdf.TestPagePdf.BuildBytes(
         "PrintEXE integration test", "Contract test page.");
@@ -74,6 +81,17 @@ public sealed class FakePrintelyxBackend : IDisposable
                 ExpiresIn = 900,
                 ShopId = "shop-1",
             });
+        });
+
+        _app.MapPost("/api/v1/shop/printers/sync", async (HttpRequest req) =>
+        {
+            if (!AuthOk(req)) return Err(401, "UNAUTHORIZED", "Device token rejected");
+            using var sr = new StreamReader(req.Body);
+            var raw = await sr.ReadToEndAsync();
+            lock (_lock) { _printerSyncBodies.Add(raw); }
+            // §4.4 does not document the response body — mirror the generic
+            // upsert acknowledgement shape only (no invented fields).
+            return Envelope(new { printers = new { synced = true } });
         });
 
         _app.MapGet("/api/v1/agents/jobs/pending", (HttpRequest req) =>
@@ -152,6 +170,7 @@ public sealed class FakePrintelyxBackend : IDisposable
                     reason = $"job in state '{job.Status}'";
                 }
                 _statusLog.Add((jobId, body.Status, body.PrinterName, body.LastError));
+                _statusAttempts.Add((jobId, body.Attempt));
                 return Envelope(new AgentJobStatusResponseDto
                 {
                     JobId = jobId, Status = body.Status, Applied = applied, Skipped = skipped, Reason = reason,

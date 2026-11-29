@@ -55,6 +55,7 @@ public sealed class CommandExecutor
     private readonly IJobQueue _queue;
     private readonly IPrintShopBackend _backend;
     private readonly IQueueController _queueController;   // Phase 3: pause/resume
+    private readonly Printers.PrinterSyncService? _printerSync; // Phase 12: §4.4 inventory push
     private readonly IOptionsMonitor<PrinterOptions> _printerOpts;
     private readonly LocalStorageLayout _layout;
     private readonly ILogger<CommandExecutor> _logger;
@@ -75,7 +76,8 @@ public sealed class CommandExecutor
         IQueueController queueController,
         IOptionsMonitor<PrinterOptions> printerOpts,
         LocalStorageLayout layout,
-        ILogger<CommandExecutor> logger)
+        ILogger<CommandExecutor> logger,
+        Printers.PrinterSyncService? printerSync = null)
     {
         _printers = printers;
         _queue = queue;
@@ -84,6 +86,7 @@ public sealed class CommandExecutor
         _printerOpts = printerOpts;
         _layout = layout;
         _logger = logger;
+        _printerSync = printerSync;
     }
 
     /// <summary>
@@ -153,9 +156,23 @@ public sealed class CommandExecutor
             defaultPrinter = selected?.FullName,
             count = names.Count,
         };
-        // Push the current selected printer up to the backend via heartbeat
-        // (the contract §5 says printer inventory is reported via heartbeat's
-        // printerName field — a dedicated inventory endpoint is future work).
+        // Phase 12 (guide §4.4): the dedicated inventory endpoint EXISTS now —
+        // POST /shop/printers/sync with the full WINDOWS_QUEUE path inventory.
+        // This is what feeds the dispatcher gate, so refresh_printers must
+        // re-push it. The heartbeat still carries the selected printerName.
+        var inventorySynced = false;
+        if (_printerSync is not null)
+        {
+            try
+            {
+                await _printerSync.SyncNowAsync(ct);
+                inventorySynced = true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Printer inventory sync after refresh_printers failed (non-fatal)");
+            }
+        }
         try
         {
             await _backend.HeartbeatAsync(ct);
@@ -164,8 +181,16 @@ public sealed class CommandExecutor
         {
             _logger.LogWarning(ex, "Heartbeat after refresh_printers failed (non-fatal — printers still returned)");
         }
-        _logger.LogInformation("refresh_printers: discovered {Count} printers, default={Default}", names.Count, selected?.FullName);
-        return Succeeded(command.Id, JsonSerializer.Serialize(result));
+        _logger.LogInformation("refresh_printers: discovered {Count} printers, default={Default}, inventorySynced={Synced}",
+            names.Count, selected?.FullName, inventorySynced);
+        var resultWithSync = new
+        {
+            result.printers,
+            result.defaultPrinter,
+            result.count,
+            inventorySynced,
+        };
+        return Succeeded(command.Id, JsonSerializer.Serialize(resultWithSync));
     }
 
     /// <summary>

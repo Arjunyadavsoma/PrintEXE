@@ -124,8 +124,25 @@ using PrintShopCompanion.Infrastructure.Storage;
             @original_filename, @order_token, @page_count,
             @priority, @due_at
         )
-        ON CONFLICT(job_id) DO NOTHING;
+        ON CONFLICT(job_id) DO UPDATE SET
+            pdf_url = COALESCE(excluded.pdf_url, jobs.pdf_url),
+            pdf_sha256 = COALESCE(excluded.pdf_sha256, jobs.pdf_sha256),
+            title = COALESCE(excluded.title, jobs.title),
+            copies = COALESCE(excluded.copies, jobs.copies),
+            page_range = COALESCE(excluded.page_range, jobs.page_range),
+            paper_size = COALESCE(excluded.paper_size, jobs.paper_size),
+            color_mode = COALESCE(excluded.color_mode, jobs.color_mode),
+            duplex = COALESCE(excluded.duplex, jobs.duplex),
+            updated_at = excluded.updated_at
+        WHERE jobs.status = 0;
         """;
+        // ^ Guide §8.2: presigned download URLs live 900 s and a fresh one is
+        // generated on every poll — the first-sighting URL must not be cached
+        // forever. The conflict update refreshes the download coordinates (and
+        // customer spec fields) for rows still Pending (0 = JobStatus.Pending),
+        // never for jobs already printing/spooled (their metadata is owned by
+        // the local pipeline). COALESCE keeps old values when the new sighting
+        // omits them.
 
     public SqliteJobQueue(
         IOptions<StorageOptions> storage,
@@ -827,7 +844,8 @@ using PrintShopCompanion.Infrastructure.Storage;
 
             if (inserted == 0)
             {
-                _logger.LogInformation("Duplicate enqueue ignored for job {JobId}", job.JobId);
+                // 0 = the row exists AND was not Pending (no refresh applied).
+                _logger.LogInformation("Duplicate enqueue ignored for job {JobId} (already past Pending)", job.JobId);
                 var existing = await ReadAsync(conn, job.JobId, ct);
                 return existing ?? job;
             }

@@ -48,7 +48,9 @@ public class MagicLinkPairingServiceTests
             => throw new NotImplementedException();
         public Task<IReadOnlyList<PrintJobRecord>> FetchPendingJobsAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<PrintJobRecord>>(new List<PrintJobRecord>());
-        public Task<JobStatusReport> ReportJobStatusAsync(string jobId, string status, string? printerName, string? errorMessage, CancellationToken ct = default)
+        public Task SyncPrintersAsync(System.Collections.Generic.IReadOnlyList<PrintShopCompanion.Core.Models.PrinterInventoryEntry> printers, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<JobStatusReport> ReportJobStatusAsync(string jobId, string status, string? printerName, string? errorMessage, int? attempt = null, CancellationToken ct = default)
             => Task.FromResult(new JobStatusReport(jobId, status, Applied: true, Skipped: false, Reason: null));
         public Task<DownloadedPdf> DownloadPdfAsync(string jobId, Uri pdfUrl, string? expectedSha256, CancellationToken ct = default)
             => throw new NotImplementedException();

@@ -110,6 +110,10 @@ public static class InfrastructureModule
 #if WINDOWS
         services.AddSingleton<RawGdiPrinter>();
         services.AddSingleton<IPrinterService, WindowsPrinterService>();
+        // Phase 12 (guide §4.4/§11.4): printer inventory feed for the SaaS
+        // dispatcher gate + the spooler-change watcher that re-triggers it.
+        services.AddSingleton<SpoolerChangeWatcher>();
+        services.AddSingleton<Printers.PrinterSyncService>();
 #endif
         services.AddSingleton<IPdfRenderer>(sp =>
         {
