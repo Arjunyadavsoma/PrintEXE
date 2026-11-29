@@ -29,6 +29,7 @@ public class SpoolerChangeWatcher : IDisposable
     private CancellationTokenSource? _cts;
     private readonly object _startLock = new();
     private string[] _lastPrinterSet = Array.Empty<string>();
+    private IntPtr _hServer; // local print server handle (OpenPrinter(null))
     private DateTimeOffset _lastSetSignal = DateTimeOffset.MinValue;
     private static readonly TimeSpan SetDebounce = TimeSpan.FromSeconds(2);
 
@@ -107,6 +108,7 @@ public class SpoolerChangeWatcher : IDisposable
         if (handle == IntPtr.Zero)
         {
             _logger?.LogWarning("Spooler change notification could not be opened (GetLastError={Error}); watcher idle", Marshal.GetLastWin32Error());
+            ClosePrinter(IntPtr.Zero); // release the server handle if OpenPrinter succeeded but FindFirst failed
             return;
         }
         try
@@ -196,10 +198,18 @@ public class SpoolerChangeWatcher : IDisposable
         // Watch the server for BOTH printer and job changes — the same
         // coarse signal QZ Tray splits into per-printer threads. We do not
         // need per-printer granularity: any change re-checks the set.
+        //
+        // v0.7.19 follow-up: FindFirstPrinterChangeNotification requires an
+        // hPrinter HANDLE from OpenPrinter — the first parameter is NOT the
+        // PRINTER_ENUM flags this class used to pass (bogus value 6 as a
+        // handle: API returns ERROR_INVALID_HANDLE, watcher idled forever).
+        // OpenPrinter(null) yields the LOCAL PRINT SERVER handle, which covers
+        // every local + connection printer — exactly the set we compare.
         const uint PRINTER_CHANGE_PRINTER = 0x00000070; // add/delete/set of printers
         const uint PRINTER_CHANGE_JOB = 0x0000FF00;     // all job activity
-        var flags = PRINTER_CHANGE_PRINTER | PRINTER_CHANGE_JOB;
-        return FindFirstPrinterChangeNotification(PrinterEnum.Local | PrinterEnum.Connections, flags, 0, IntPtr.Zero);
+        var filter = PRINTER_CHANGE_PRINTER | PRINTER_CHANGE_JOB;
+        if (!OpenPrinter(null, out _hServer, IntPtr.Zero)) return IntPtr.Zero;
+        return FindFirstPrinterChangeNotification(_hServer, filter, 0, IntPtr.Zero);
     }
 
 
@@ -218,15 +228,17 @@ public class SpoolerChangeWatcher : IDisposable
     // Regression gates: PInvokeExportNameTests (reflection, any OS) and
     // SpoolerChangeWatcherStartupTests (real start on Windows).
 
-    [Flags]
-    internal enum PrinterEnum : uint
-    {
-        Local = 0x00000002,
-        Connections = 0x00000004,
-    }
+    // OpenPrinter takes a printer name string (null = local print server).
+    // Undecorated export name; A/W variants exist but the plain name resolves
+    // (proven by RawGdiPrinter's production use since v0.5).
+    [DllImport("winspool.drv", SetLastError = true, CharSet = CharSet.Ansi)]
+    private static extern bool OpenPrinter(string? pPrinterName, out IntPtr hPrinter, IntPtr pDefault);
+
+    [DllImport("winspool.drv", SetLastError = true)]
+    private static extern bool WinspoolClosePrinter(IntPtr hPrinter);
 
     [DllImport("winspool.drv", SetLastError = true, EntryPoint = "FindFirstPrinterChangeNotification")]
-    private static extern IntPtr FindFirstPrinterChangeNotification(PrinterEnum flags, uint fdwFilter, uint fdwOptions, IntPtr pPrinterNotifyOptions);
+    private static extern IntPtr FindFirstPrinterChangeNotification(IntPtr hPrinter, uint fdwFilter, uint fdwOptions, IntPtr pPrinterNotifyOptions);
 
     [DllImport("winspool.drv", SetLastError = true)]
     private static extern bool FindNextPrinterChangeNotification(IntPtr hChange, out uint pdwChange, IntPtr pNotifyOptions, IntPtr ppPrinterNotifyInfo);
@@ -236,9 +248,14 @@ public class SpoolerChangeWatcher : IDisposable
 
     // We never opened a printer handle with OpenPrinter (server-level watch),
     // so FindClosePrinterChangeNotification is the correct release call.
-    private static void ClosePrinter(IntPtr handle)
+    private void ClosePrinter(IntPtr handle)
     {
         if (handle != IntPtr.Zero) _ = FindClosePrinterChangeNotification(handle);
+        if (_hServer != IntPtr.Zero)
+        {
+            _ = WinspoolClosePrinter(_hServer);
+            _hServer = IntPtr.Zero;
+        }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]

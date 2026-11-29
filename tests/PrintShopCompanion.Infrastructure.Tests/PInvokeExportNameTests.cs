@@ -68,6 +68,10 @@ public class PInvokeExportNameTests
     {
         // On Linux (and any non-Windows host) Start must remain a no-op —
         // v0.7.18's crash was Windows-only, but the guard must hold everywhere.
+        // Windows behavior is covered by SpoolerChangeWatcherStartupTests
+        // (Integration), where Start genuinely runs the watcher.
+        if (OperatingSystem.IsWindows()) return;
+
         var watcher = new SpoolerChangeWatcher();
         watcher.Start(); // must not throw, must not spawn a thread
         Assert.False(watcher.IsRunning);
