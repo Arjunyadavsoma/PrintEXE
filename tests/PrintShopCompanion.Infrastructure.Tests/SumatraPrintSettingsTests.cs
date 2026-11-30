@@ -161,7 +161,7 @@ public class SumatraPrintSettingsTests
         var printer = new SumatraPdfPrinter(
             new StubMonitor(new PrintShopCompanion.Core.Options.PrinterOptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<SumatraPdfPrinter>.Instance);
-        var act = async () => await printer.PrintAsync("C:/store/job.pdf", "Bad \" HP LaserJet", CancellationToken.None);
+        var act = async () => await printer.PrintAsync("C:/store/job.pdf", "Bad \" HP LaserJet", ct: CancellationToken.None);
         (await act.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("*quote/control*");
     }
@@ -172,7 +172,7 @@ public class SumatraPrintSettingsTests
         var printer = new SumatraPdfPrinter(
             new StubMonitor(new PrintShopCompanion.Core.Options.PrinterOptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<SumatraPdfPrinter>.Instance);
-        var act = async () => await printer.PrintAsync("C:/store/job.pdf", "Bad\tHP LaserJet", CancellationToken.None);
+        var act = async () => await printer.PrintAsync("C:/store/job.pdf", "Bad\tHP LaserJet", ct: CancellationToken.None);
         (await act.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("*quote/control*");
     }
@@ -183,7 +183,7 @@ public class SumatraPrintSettingsTests
         var printer = new SumatraPdfPrinter(
             new StubMonitor(new PrintShopCompanion.Core.Options.PrinterOptions()),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<SumatraPdfPrinter>.Instance);
-        var act = async () => await printer.PrintAsync("\"C:/evil\"", "HP LaserJet", CancellationToken.None);
+        var act = async () => await printer.PrintAsync("\"C:/evil\"", "HP LaserJet", ct: CancellationToken.None);
         (await act.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("*quote/control*");
     }
