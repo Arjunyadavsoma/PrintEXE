@@ -1,5 +1,54 @@
 # PrintShop Companion — Changelog
 
+## v1.0.1 — 2026-11-30 — Security hardening + contract v1.2 + revoke/kill correctness
+
+Release candidate cut from main after windows-build + msi-validation both
+passed on the release commit (MSI install matrix scenarios A–J, post-install
+launch, operational metrics — see the msi-validation workflow run for this
+tag's commit). The installer remains UNSIGNED — code-signing requires a
+certificate the project does not hold; Windows will show SmartScreen
+warnings on first install. This is a known, honestly-reported limitation,
+not a regression.
+
+### Security (Phase 11 — server-input injection surface closed)
+- **Job-id traversal gate.** `GetPdfPath`/`GetIncomingTempPath` embedded the
+  server's job id directly in `Path.Combine`; a hostile backend could send
+  `jobId="..\..\evil"` and steer writes outside the storage layout. All
+  ids are now validated against `[A-Za-z0-9_-]{1,128}` — including the
+  synthetic `test-print-<commandId>` path in CommandExecutor, which
+  previously bypassed the layout with a direct `Path.Combine`.
+- **Download URL scheme gate.** The presigned URL rides in the job payload;
+  `file:///`, `ftp://`, `smb://` and relative URIs are refused before any
+  I/O (http/https absolute only — http stays allowed for operator-configured
+  staging servers).
+- **SumatraPDF argument hardening.** The payload's `PrinterName` is embedded
+  in manually-quoted `Arguments` — a `"` would break out and inject flags.
+  Printer names and PDF paths with quotes/control characters are refused
+  before the process starts (any OS, no Sumatra needed). `paperSize`/`duplex`
+  tokens inside the unquoted `-print-settings` argument are restricted to
+  alphanumerics; crafted values (`A4,x`, `A4 -flag`, quote payloads) are
+  dropped.
+- **Mid-stream disk-fill cap.** Downloads now enforce the 100 MB cap DURING
+  the copy loop — a chunked response without Content-Length could previously
+  stream unbounded data onto the shop's disk.
+- Regression coverage: `DownloadValidationTests` (28 cases), traversal
+  theories in `StorageLayoutTests`, injection theories + `PrintAsync`
+  rejection tests in `SumatraPrintSettingsTests`.
+
+### Integration correctness (Phases 2–6)
+- **Revoke/kill (Phase 2).** Revocation now stops ALL cloud activity (socket
+  AND poller, not just timers); server-side kicks are honored; activity
+  auto-resumes after re-enable.
+- **Sleep/wake (Phase 3).** Windows resume forces a realtime reconnect
+  (`device.kicked` handling) so a shop PC that slept reconnects immediately.
+- **Contract v1.2 (Phase 6).** Task-aware payloads: the printer now receives
+  the task's TRUTHFUL settings (duplex/color/copies) and the imposed task
+  PDF (duplex/n-up pre-applied) instead of file-level fallbacks — physical
+  output finally matches what the customer paid for. Unknown paper ids are
+  normalized to Sumatra names. A Sumatra process deadline parks timed-out
+  jobs as UNCERTAIN (operator review) — never auto-retried, so no retry can
+  double-print.
+
 ## v0.7.19 — 2026-11-27 — Second startup-crash layer: InputField/PasswordBox TargetType mismatch
 
 Field screenshot (Startup Error dialog): "Set property
