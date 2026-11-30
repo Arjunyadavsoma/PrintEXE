@@ -729,6 +729,14 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     /// </summary>
     public async Task<DownloadedPdf> DownloadPdfAsync(string jobId, Uri pdfUrl, string? expectedSha256, CancellationToken ct = default)
     {
+        // Phase 11 hardening — validate BOTH server-controlled inputs before
+        // any file I/O: the job id (used to build the local path — must be
+        // traversal-safe) and the download URL (must be http/https — a
+        // hostile backend must not be able to point the companion at
+        // file:///, ftp://, smb:// or other schemes).
+        LocalStorageLayout.ValidateJobId(jobId);
+        ValidateDownloadUrl(pdfUrl);
+
         // v0.5: use LocalStorageLayout for managed paths with atomic rename.
         // Fall back to the old %Temp% path if layout is not injected (Linux build
         // without the DI registration, or backward compat).
@@ -766,13 +774,32 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         resp.EnsureSuccessStatusCode();
 
         // Refuse oversized PDFs.
-        if (resp.Content.Headers.ContentLength is { } len && len > 100 * 1024 * 1024)
+        const long maxPdfBytes = 100 * 1024 * 1024; // 100 MB — matches the SaaS upload cap
+        if (resp.Content.Headers.ContentLength is { } len && len > maxPdfBytes)
             throw new InvalidOperationException($"PDF exceeds the 100 MB limit (got {len} bytes)");
 
         await using (var fs = File.Create(tempPath))
         {
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-            await stream.CopyToAsync(fs, 81920, ct);
+            // Phase 11: the Content-Length check above is advisory — a
+            // hostile/chunked response may omit it entirely (or lie). Enforce
+            // the cap DURING the copy so a server can never stream unbounded
+            // data onto the shop's disk (disk-fill attack).
+            var buffer = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+            {
+                total += read;
+                if (total > maxPdfBytes)
+                {
+                    // Drop the partial .tmp — the caller's catch paths also
+                    // clean up, but be explicit before leaving the loop.
+                    fs.SetLength(0);
+                    throw new InvalidOperationException("PDF stream exceeded the 100 MB limit mid-download — aborting (disk-fill protection).");
+                }
+                await fs.WriteAsync(buffer.AsMemory(0, read), ct);
+            }
         }
 
         // Verify SHA-256 of the .tmp file BEFORE atomic rename.
@@ -1228,6 +1255,29 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var sha = SHA256.Create();
         var hash = await sha.ComputeHashAsync(fs, ct);
         return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Phase 11 hardening — the download URL is SERVER-CONTROLLED (it rides
+    /// in the job dispatch payload). A compromised or hostile backend must
+    /// not be able to point the companion at non-HTTP schemes:
+    /// <c>file:///C:/Windows/...</c> (local file read into the print queue),
+    /// <c>ftp://</c>, <c>smb://</c> (UNC exfiltration), custom OS handlers,
+    /// etc. Only <c>http</c> and <c>https</c> absolute URIs are accepted —
+    /// http remains allowed because the backend base URL is operator
+    /// configurable (staging/dev servers on plain http) and presigned URLs
+    /// inherit that scheme.
+    /// </summary>
+    internal static void ValidateDownloadUrl(Uri url)
+    {
+        if (url is null)
+            throw new InvalidOperationException("Download URL is missing (null) — refusing to download.");
+        if (!url.IsAbsoluteUri)
+            throw new InvalidOperationException($"Download URL '{url}' is not absolute — refusing to download.");
+        if (!string.Equals(url.Scheme, "http", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(url.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"Download URL scheme must be http or https, got '{url.Scheme}' (hostile backend?). Refusing to download '{url}'.");
     }
 
     private PrintJobRecord MapToRecord(PrintJobDto dto) => new()

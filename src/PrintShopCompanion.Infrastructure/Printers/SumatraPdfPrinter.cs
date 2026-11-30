@@ -42,6 +42,25 @@ public sealed class SumatraPdfPrinter : IPdfRenderer
         bool? color = null, string? paperSize = null, string? duplex = null,
         CancellationToken ct = default)
     {
+        // Phase 11 hardening: printerFullName may originate from the SERVER
+        // (the job payload's PrinterName field). It is embedded in a
+        // manually-quoted Arguments string — a '"' would break out of the
+        // quoting and inject arbitrary SumatraPDF flags. Printer names with
+        // quotes or control characters are refused outright (fail-closed);
+        // real Windows printer names never contain them. Validated BEFORE
+        // the exe check so hostile input is rejected even on machines
+        // without SumatraPDF (and in unit tests).
+        if (printerFullName.Contains('"') || printerFullName.Any(char.IsControl))
+            throw new InvalidOperationException(
+                $"Printer name contains quote/control characters and cannot be passed to SumatraPDF safely: '{printerFullName}'");
+
+        // The local PDF path is built by LocalStorageLayout (traversal-safe
+        // charset) — but defend in depth here too: a path with a quote would
+        // break the argument quoting exactly like a printer name.
+        if (pdfPath.Contains('"') || pdfPath.Any(char.IsControl))
+            throw new InvalidOperationException(
+                $"PDF path contains quote/control characters and cannot be passed to SumatraPDF safely: '{pdfPath}'");
+
         var exePath = ResolveExePath();
         if (!File.Exists(exePath))
             throw new FileNotFoundException("SumatraPDF.exe not found at: " + exePath);
@@ -164,19 +183,29 @@ public sealed class SumatraPdfPrinter : IPdfRenderer
         if (!string.IsNullOrEmpty(paperSize))
         {
             var paper = NormalizePaperSize(paperSize);
-            if (!string.IsNullOrEmpty(paper))
+            // Phase 11: paperSize is SERVER-CONTROLLED and lands inside the
+            // unquoted -print-settings token. A crafted value ("A4,x" or
+            // "A4 -some-flag") could alter other print settings or inject
+            // flags. Only plain alphanumerics are safe; anything else is
+            // dropped (SumatraPDF would silently ignore an unknown paper
+            // anyway).
+            if (!string.IsNullOrEmpty(paper) && paper.All(char.IsLetterOrDigit))
                 settings.Add($"paper={paper}");
         }
 
         if (!string.IsNullOrEmpty(duplex))
         {
-            settings.Add(duplex.ToLowerInvariant() switch
+            var token = duplex.ToLowerInvariant() switch
             {
                 "simplex"    => "simplex",
                 "vertical"   => "duplexshort",
                 "horizontal" => "duplexlong",
                 _            => duplex
-            });
+            };
+            // Phase 11: same injection surface as paperSize — accept only
+            // the known tokens or plain alphanumeric values.
+            if (token.All(char.IsLetterOrDigit))
+                settings.Add(token);
         }
 
         return string.Join(",", settings);

@@ -2,6 +2,7 @@ namespace PrintShopCompanion.Infrastructure.Storage;
 
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Options;
@@ -156,26 +157,65 @@ public sealed class LocalStorageLayout
     }
 
     /// <summary>
+    /// Phase 11 hardening — the single job-id gate for every local file path.
+    /// </summary>
+    /// <remarks>
+    /// Job ids arrive from the SERVER (job dispatch payloads, command ids) —
+    /// a compromised or hostile backend must never be able to steer the
+    /// companion's file writes outside the storage layout via a crafted id
+    /// such as <c>..\..\evil</c> or <c>../../etc/passwd</c>. The allow-list
+    /// is deliberately strict: alphanumerics, underscore and dash, 1–128
+    /// chars. GUID job ids (<c>3f2504e0-…</c>) and the synthetic
+    /// <c>test-print-&lt;commandId&gt;</c> ids both fit; dots, slashes,
+    /// backslashes, colons and wildcards are rejected.
+    /// </remarks>
+    internal static readonly Regex SafeJobIdPattern = new("^[A-Za-z0-9_-]{1,128}$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Throw <see cref="InvalidOperationException"/> when
+    /// <paramref name="jobId"/> contains anything outside the safe job-id
+    /// charset. Called by <see cref="GetPdfPath"/> and
+    /// <see cref="GetIncomingTempPath"/> so every state directory is
+    /// traversal-proof by construction.
+    /// </summary>
+    internal static void ValidateJobId(string jobId)
+    {
+        if (string.IsNullOrEmpty(jobId) || !SafeJobIdPattern.IsMatch(jobId))
+            throw new InvalidOperationException(
+                $"Refusing to build a local path for job id '{jobId}' — it contains characters outside [A-Za-z0-9_-] (possible path-traversal payload).");
+    }
+
+    /// <summary>
     /// Returns the path for a job's PDF in the given state directory.
     /// The filename is always <c>&lt;jobId&gt;.pdf</c> — the customer-supplied
-    /// filename is NEVER used as the local path (path-traversal protection).
+    /// filename is NEVER used as the local path, and the jobId itself is
+    /// validated against the traversal-safe charset (Phase 11).
     /// </summary>
-    public string GetPdfPath(string jobId, string state) => state switch
+    public string GetPdfPath(string jobId, string state)
     {
-        "incoming" => Path.Combine(JobsIncomingDir, jobId + ".pdf"),
-        "queued" => Path.Combine(JobsQueuedDir, jobId + ".pdf"),
-        "printing" => Path.Combine(JobsPrintingDir, jobId + ".pdf"),
-        "completed" => Path.Combine(JobsCompletedDir, jobId + ".pdf"),
-        _ => Path.Combine(JobsQueuedDir, jobId + ".pdf"),
-    };
+        ValidateJobId(jobId);
+        return state switch
+        {
+            "incoming" => Path.Combine(JobsIncomingDir, jobId + ".pdf"),
+            "queued" => Path.Combine(JobsQueuedDir, jobId + ".pdf"),
+            "printing" => Path.Combine(JobsPrintingDir, jobId + ".pdf"),
+            "completed" => Path.Combine(JobsCompletedDir, jobId + ".pdf"),
+            _ => Path.Combine(JobsQueuedDir, jobId + ".pdf"),
+        };
+    }
 
     /// <summary>
     /// Returns the temp path for a job's PDF being downloaded (incoming).
     /// The file is written here with a <c>.tmp</c> extension and atomically
-    /// renamed to the final path after SHA-256 verification.
+    /// renamed to the final path after SHA-256 verification. The jobId is
+    /// validated with the same traversal-safe charset as
+    /// <see cref="GetPdfPath"/>.
     /// </summary>
-    public string GetIncomingTempPath(string jobId) =>
-        Path.Combine(JobsIncomingDir, jobId + ".pdf.tmp");
+    public string GetIncomingTempPath(string jobId)
+    {
+        ValidateJobId(jobId);
+        return Path.Combine(JobsIncomingDir, jobId + ".pdf.tmp");
+    }
 
     /// <summary>
     /// Atomically move a file from <paramref name="source"/> to

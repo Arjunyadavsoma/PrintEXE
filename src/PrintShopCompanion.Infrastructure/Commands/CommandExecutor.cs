@@ -404,7 +404,10 @@ public sealed class CommandExecutor
         // be enqueued with PdfUrl=null and the JobProcessor permanently fails
         // null-URL jobs, so every remote test_print reported failure.
         System.IO.Directory.CreateDirectory(_layout.JobsQueuedDir);
-        var testPdfPath = System.IO.Path.Combine(_layout.JobsQueuedDir, $"{testJobId}.pdf");
+        // Phase 11: build the path via GetPdfPath so the server-controlled
+        // command id inside testJobId goes through the traversal-safe
+        // validation gate (a direct Path.Combine would bypass it).
+        var testPdfPath = _layout.GetPdfPath(testJobId, "queued");
         await TestPagePdf.WriteAsync(testPdfPath, ct);
         var record = new PrintJobRecord
         {

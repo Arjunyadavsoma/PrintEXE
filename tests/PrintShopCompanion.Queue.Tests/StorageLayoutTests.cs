@@ -93,4 +93,89 @@ public class StorageLayoutTests
             try { Directory.Delete(temp, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Phase 11 hardening — job-id traversal gate. Job ids (and the
+    // command ids inside synthetic test-print ids) are SERVER-CONTROLLED;
+    // GetPdfPath / GetIncomingTempPath must refuse to build a path for any
+    // id that could escape the state directory.
+    // ─────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../evil")]
+    [InlineData("..\\evil")]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData("job.pdf")]
+    [InlineData("job id with spaces")]
+    [InlineData("job:id")]
+    [InlineData("job*id")]
+    [InlineData(".")]
+    [InlineData("")]
+    public void GetPdfPath_rejects_unsafe_job_ids(string jobId)
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "PrintShopLayoutTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = NewLayout(temp);
+            layout.EnsureDirectories();
+
+            var act = () => layout.GetPdfPath(jobId, "queued");
+            act.Should().Throw<InvalidOperationException>(
+                $"jobId '{jobId}' must never reach Path.Combine");
+        }
+        finally
+        {
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../evil")]
+    [InlineData("..\\evil")]
+    [InlineData("a/b")]
+    [InlineData("job.pdf")]
+    public void GetIncomingTempPath_rejects_unsafe_job_ids(string jobId)
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "PrintShopLayoutTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = NewLayout(temp);
+            layout.EnsureDirectories();
+
+            var act = () => layout.GetIncomingTempPath(jobId);
+            act.Should().Throw<InvalidOperationException>(
+                $"jobId '{jobId}' must never reach Path.Combine");
+        }
+        finally
+        {
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Theory]
+    [InlineData("3f2504e0-4f89-11d3-9a0c-0305e82c3301")]           // GUID job id (contract shape)
+    [InlineData("test-print-c1f4c8e0-0000-4000-8000-000000000000")] // synthetic test-print id
+    [InlineData("job_42")]
+    [InlineData("A")]
+    public void GetPdfPath_accepts_safe_job_ids(string jobId)
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "PrintShopLayoutTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = NewLayout(temp);
+            layout.EnsureDirectories();
+
+            var path = layout.GetPdfPath(jobId, "queued");
+            // The resolved path must stay inside the queued state directory.
+            Path.GetFullPath(path).StartsWith(Path.GetFullPath(layout.JobsQueuedDir), StringComparison.OrdinalIgnoreCase)
+                .Should().BeTrue("safe ids must resolve inside Jobs/queued");
+        }
+        finally
+        {
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
 }
