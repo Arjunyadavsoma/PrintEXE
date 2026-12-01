@@ -923,12 +923,14 @@ public partial class App : Application
             };
             realtime.Revoked += () =>
             {
-                Log.Warning("Device revoked by the shopkeeper — clearing credential and returning to Login");
-                // Phase 0 audit fix: the revoke handler previously ONLY navigated
-                // to Login and left the DPAPI credential file on disk — the next
-                // start would attempt to restore with a dead token. Clear the
-                // persisted credential NOW (revocation invalidates it server-side
-                // immediately; keeping a dead token locally is pointless).
+                Log.Warning("Device revoked by the shopkeeper — clearing device credential, transitioning to DeviceRejected");
+                // Device-linking program (Phase 5): the account session is
+                // STILL VALID — only the device token was revoked. Navigate to
+                // the Device Link page (State E — DeviceRejected) so the user
+                // can Re-link without re-entering their password. The local
+                // device credential is cleared (revocation invalidates it
+                // server-side immediately; keeping a dead token locally is
+                // pointless). The account session + local queue are preserved.
                 _ = Task.Run(async () =>
                 {
                     try
@@ -939,17 +941,20 @@ public partial class App : Application
                     }
                     catch (Exception ex)
                     {
-                        Log.Warning(ex, "Failed to clear credential after revoke (non-fatal — re-pairing still works)");
+                        Log.Warning(ex, "Failed to clear credential after revoke (non-fatal — re-linking still works)");
                     }
                 });
                 Dispatcher.Invoke(() =>
                 {
                     try
                     {
+                        var linkState = _host.Services.GetRequiredService<PrintShopCompanion.App.Services.DeviceLinkState>();
+                        linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceRejected,
+                            message: "This device was revoked by the shopkeeper. Use Re-link to recover.");
                         var nav = _host.Services.GetRequiredService<INavigationService>();
-                        nav.NavigateTo("Login");
+                        nav.NavigateTo("DeviceLink");
                     }
-                    catch (Exception ex) { Log.Warning(ex, "Navigation to Login after revoke failed"); }
+                    catch (Exception ex) { Log.Warning(ex, "Navigation to DeviceLink after revoke failed"); }
                 });
             };
 
@@ -1300,14 +1305,16 @@ public partial class App : Application
     /// behavior — debug-log and retry forever — produced the endless 401
     /// loop. Now: stop the timers, clear the dead credential (which also
     /// silences the Socket.IO HTTP fallback poller via its IsAuthenticated
-    /// guard and SyncEngine's device-token paths), and return to the pairing
-    /// state on the UI thread.
+    /// guard and SyncEngine's device-token paths), and transition to
+    /// DeviceRejected on the Device Link page (Phase 5: the account session
+    /// is STILL VALID — the user Re-links from State E without re-entering
+    /// their password; the session + local queue are preserved).
     /// </summary>
     private void HandleDeviceCredentialRejected(Exception ex, string source)
     {
         if (System.Threading.Interlocked.Exchange(ref _credentialRejectionHandled, 1) == 1) return;
         Log.Warning(ex,
-            "Device credential REJECTED by backend ({Source}) — circuit breaker: stopping heartbeat + command poll, clearing credential, returning to pairing state",
+            "Device credential REJECTED by backend ({Source}) — circuit breaker: stopping heartbeat + command poll, clearing device credential, transitioning to DeviceRejected",
             source);
 
         _ = StopCloudActivityAsync();
@@ -1328,10 +1335,13 @@ public partial class App : Application
                 {
                     try
                     {
+                        var linkState = _host?.Services.GetService<PrintShopCompanion.App.Services.DeviceLinkState>();
+                        linkState?.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceRejected,
+                            message: "This device was rejected by the server. Use Re-link to recover.");
                         var nav = _host?.Services.GetService<INavigationService>();
-                        nav?.NavigateTo("Login");
+                        nav?.NavigateTo("DeviceLink");
                     }
-                    catch (Exception e) { Log.Warning(e, "Navigation to Login after credential rejection failed"); }
+                    catch (Exception e) { Log.Warning(e, "Navigation to DeviceLink after credential rejection failed"); }
                 });
             }
             catch { /* shutting down */ }
@@ -1364,10 +1374,19 @@ public partial class App : Application
             {
                 try
                 {
+                    // Device-linking program (Phase 5): the account session is
+                    // STILL VALID — transition to DeviceDisabled on the Device
+                    // Link page (State E) so the user sees the disabled message
+                    // + admin recovery instructions without re-entering their
+                    // password. The disabled-recovery watch will transition back
+                    // to Linked + Overview when the admin re-enables the device.
+                    var linkState = _host?.Services.GetService<PrintShopCompanion.App.Services.DeviceLinkState>();
+                    linkState?.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceDisabled,
+                        message: "This device was disabled by the shopkeeper. Ask them to re-enable it from /shop/devices.");
                     var nav = _host?.Services.GetService<INavigationService>();
-                    nav?.NavigateTo("Login");
+                    nav?.NavigateTo("DeviceLink");
                 }
-                catch (Exception e) { Log.Warning(e, "Navigation to Login after device-disable failed"); }
+                catch (Exception e) { Log.Warning(e, "Navigation to DeviceLink after device-disable failed"); }
             });
         }
         catch { /* shutting down */ }
@@ -1459,6 +1478,23 @@ public partial class App : Application
                     // Re-arm the breaker for the resumed session, then restart
                     // realtime + timers. (HandleDeviceDisabled can trip again.)
                     _credentialRejectionHandled = 0;
+                    // Device-linking program (Phase 5): transition back to Linked
+                    // + navigate to Overview so the user sees the restored
+                    // connection. Best-effort status fetch (non-fatal on network).
+                    try
+                    {
+                        var linkState = _host.Services.GetRequiredService<PrintShopCompanion.App.Services.DeviceLinkState>();
+                        PrintShopCompanion.Core.Models.DeviceLinkStatus? status = null;
+                        try { status = await (_host.Services.GetRequiredService<IPrintShopBackend>() as HttpPrintShopBackend)?.GetAgentStatusAsync(); }
+                        catch (Exception sEx) when (sEx is HttpRequestException or TaskCanceledException) { /* non-fatal */ }
+                        linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.Linked, status: status, message: null);
+                        Dispatcher.Invoke(() =>
+                        {
+                            try { _host.Services.GetRequiredService<INavigationService>().NavigateTo("Overview"); }
+                            catch (Exception nEx) { Log.Warning(nEx, "Navigation to Overview after re-enable failed"); }
+                        });
+                    }
+                    catch (Exception lEx) { Log.Warning(lEx, "DeviceLinkState transition on re-enable failed (non-fatal)"); }
                     await StartCloudRuntimeAsync();
                 }
                 catch (OperationCanceledException) { }
