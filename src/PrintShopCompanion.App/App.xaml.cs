@@ -215,6 +215,24 @@ public partial class App : Application
             if (sessionBackend is not null)
             {
                 sessionBackend.SessionChanged += session => _ = PersistSessionAsync(session);
+                // v1.0.2 (production incident 2026-12-01): the backend CONFIRMED
+                // the refresh token is dead (401 — invalid, expired, revoked, or
+                // already used). Clear the persisted session so the next launch
+                // does not retry a known-dead token; the device token (a
+                // separate credential) is preserved. The shopkeeper signs in
+                // again; auto re-pair then works with the fresh session.
+                sessionBackend.SessionRevoked += () =>
+                {
+                    _ = ClearPersistedSessionAsync();
+                    // Surface WHY sync is stale (the store drives the Sync
+                    // Center / Overview banners) — a revoked session must
+                    // never present stale data as current.
+                    try
+                    {
+                        _host.Services.GetService<PrintShopCompanion.Core.Services.ShopDataStore>()?.SetSyncError("session-expired");
+                    }
+                    catch { /* store is UI-marshalled; never fatal here */ }
+                };
             }
             // Phase 7: structured marker — the full DI graph was constructed
             // AND started. A failure anywhere in AddPrintShopCompanionInfrastructure
@@ -1059,6 +1077,33 @@ public partial class App : Application
         catch (Exception ex)
         {
             Log.Warning(ex, "Failed to persist the refreshed shopkeeper session (will retry on next refresh)");
+        }
+    }
+
+    /// <summary>
+    /// v1.0.2 (production incident 2026-12-01): the backend confirmed the
+    /// refresh token is dead. Remove the session from the persisted
+    /// credential bundle while PRESERVING the paired device token (a separate
+    /// credential — the device keeps printing/syncing through it). Next
+    /// launch: no session restore, no dead-token retry; the shopkeeper signs
+    /// in again and auto re-pair (which needs a live session) can recover a
+    /// rejected device credential.
+    /// </summary>
+    private async Task ClearPersistedSessionAsync()
+    {
+        try
+        {
+            var store = _host?.Services.GetService<ICredentialStore>();
+            if (store is null) return;
+            var existing = await store.LoadAsync();
+            if (existing?.Session is null) return; // nothing to clear
+            await store.SaveAsync(existing with { Session = null });
+            Log.Warning(
+                "Shopkeeper session cleared (refresh token rejected by the backend) — sign in again; the device token is preserved");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to clear the revoked shopkeeper session from the credential store");
         }
     }
 

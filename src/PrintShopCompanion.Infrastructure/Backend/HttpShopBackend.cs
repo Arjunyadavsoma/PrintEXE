@@ -52,6 +52,23 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
     /// a live token pair.
     /// </summary>
     public event Action<ShopSession>? SessionChanged;
+
+    /// <summary>
+    /// v1.0.2 (production incident 2026-12-01): fired when the backend
+    /// CONFIRMS the refresh token is dead — /auth/refresh answered 401
+    /// (invalid, expired, revoked, or already used; the server-side replay
+    /// guard is authoritative). The in-memory session is cleared BEFORE this
+    /// fires; the App clears the persisted session so the next launch does not
+    /// retry a known-dead token, and surfaces sign-in instead of looping in a
+    /// misleading "authenticated but nothing syncs" state. Network failures
+    /// and 5xx NEVER fire this — only a confirmed credential rejection does.
+    /// </summary>
+    public event Action? SessionRevoked;
+
+    /// <summary>Single-flight refresh state: concurrent 401s must share ONE rotation.</summary>
+    private readonly object _refreshFlightLock = new();
+    private volatile Task<ShopSession>? _refreshFlight;
+    private string? _refreshFlightToken;
     public ShopkeeperUser? CurrentUser => _session?.User;
     public ShopInfo? CurrentShop => _shop;
 
@@ -90,8 +107,53 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
 
     public async Task<ShopSession> RefreshAsync(string refreshToken, CancellationToken ct = default)
     {
+        // v1.0.2 SINGLE-FLIGHT (production incident 2026-12-01): the refresh
+        // token is single-use; two concurrent 401s (sync tick + UI request)
+        // both calling /auth/refresh with the SAME token made the loser's
+        // request a genuine replay — the server 401'd it ('already used') and
+        // the session died even though the winner had just rotated it
+        // successfully. All concurrent refreshes for the same token now share
+        // ONE in-flight request; each caller resumes with the SAME rotated
+        // session. A refresh for a DIFFERENT token (stale caller after a
+        // completed rotation) runs separately.
+        Task<ShopSession> flight;
+        lock (_refreshFlightLock)
+        {
+            if (_refreshFlight is { IsCompleted: false } running && _refreshFlightToken == refreshToken)
+            {
+                flight = running;
+            }
+            else
+            {
+                _refreshFlightToken = refreshToken;
+                flight = RefreshCoreAsync(refreshToken, ct);
+                _refreshFlight = flight;
+            }
+        }
+        return await flight;
+    }
+
+    private async Task<ShopSession> RefreshCoreAsync(string refreshToken, CancellationToken ct)
+    {
         var url = ApiUrl("auth/refresh");
-        var resp = await _http.PostAsJsonAsync(url, new { refreshToken }, ct);
+        using var resp = await _http.PostAsJsonAsync(url, new { refreshToken }, ct);
+
+        if (resp.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            // CONFIRMED dead credential (the server's replay/expiry guard is
+            // authoritative: invalid, expired, revoked, or already used).
+            // Clear the session and tell the App — never loop retrying a
+            // known-invalid token, never keep a misleading authenticated
+            // state. Network failures and 5xx never reach this branch.
+            _session = null;
+            _logger.LogWarning(
+                "Refresh token rejected by the backend (401) — session revoked; sign-in required");
+            try { SessionRevoked?.Invoke(); }
+            catch (Exception ex) { _logger.LogWarning(ex, "SessionRevoked subscriber failed"); }
+            throw new PrintShopApiException(HttpStatusCode.Unauthorized, "UNAUTHORIZED",
+                "Refresh token is invalid, expired, or already used. Sign in again.");
+        }
+
         var dto = await ReadEnvelopeAsync<RefreshResponseDto>(resp, ct);
         var now = DateTimeOffset.UtcNow;
         _session = _session is null
@@ -105,9 +167,8 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
             };
         // v0.7.20: surface the rotated (single-use) refresh token so the App
         // persists it — otherwise the next launch retries an already-used
-        // token and the session dies. Concurrent 401s can race here; the first
-        // successful refresh wins and persists, a loser's exception is caught
-        // per-request and the request simply surfaces 401 (retried later).
+        // token and the session dies. With single-flight there is exactly ONE
+        // rotation per token; every waiter receives this same session.
         try { SessionChanged?.Invoke(_session); }
         catch (Exception ex) { _logger.LogWarning(ex, "SessionChanged subscriber failed (session still valid in memory)"); }
         return _session;
