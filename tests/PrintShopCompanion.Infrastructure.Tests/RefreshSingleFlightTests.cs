@@ -83,8 +83,13 @@ public class RefreshSingleFlightTests
     {
         // The server 401s any SECOND use of the same single-use refresh token;
         // before single-flight, two concurrent 401-driven refreshes made the
-        // loser a genuine replay. (A gate delay forces true concurrency.)
+        // loser a genuine replay. DETERMINISTIC sequencing (no timing races):
+        //   1. t1 starts; its (single) HTTP request PARKS in the handler.
+        //   2. once that request is visibly parked, t2 starts — the flight is
+        //      guaranteed in-progress (the gate blocks it), so t2 MUST share.
+        //   3. release the gate; both callers resume with the same session.
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstRequestParked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int refreshCalls = 0;
         var handler = new ScriptedHandler
         {
@@ -93,7 +98,8 @@ public class RefreshSingleFlightTests
                 if (req.RequestUri!.AbsolutePath.EndsWith("/auth/refresh"))
                 {
                     Interlocked.Increment(ref refreshCalls);
-                    gate.Task.Wait(5000); // hold the first (and only) request until both callers are in flight
+                    firstRequestParked.TrySetResult();
+                    gate.Task.Wait(10_000); // park the (single) request until both callers are in
                     return Json(HttpStatusCode.OK, """{"success":true,"data":{"accessToken":"a2","refreshToken":"r2"}}""");
                 }
                 return Json(HttpStatusCode.OK, """{"success":true,"data":{}}""");
@@ -103,9 +109,10 @@ public class RefreshSingleFlightTests
         backend.RestoreSession(LiveSession("r1"));
 
         var t1 = Task.Run(() => backend.RefreshAsync("r1"));
-        var t2 = Task.Run(() => backend.RefreshAsync("r1"));
-        await Task.Delay(100); // both callers now await the SAME flight
-        gate.SetResult();
+        await firstRequestParked.Task.WaitAsync(TimeSpan.FromSeconds(30)); // t1's request is parked
+        var t2 = Task.Run(() => backend.RefreshAsync("r1"));               // must SHARE t1's flight
+        await Task.Delay(150);                                             // t2 has joined the flight
+        gate.SetResult();                                                  // release the single request
         var s1 = await t1;
         var s2 = await t2;
 

@@ -126,7 +126,18 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
             else
             {
                 _refreshFlightToken = refreshToken;
-                flight = RefreshCoreAsync(refreshToken, ct);
+                // Start the flight on the thread pool: invoking the async
+                // method inline would run its synchronous prefix (and, with a
+                // synchronously-completing HTTP path, its ENTIRE body) INSIDE
+                // this lock — a second caller arriving in that window would
+                // see a completed flight and issue a duplicate rotation (the
+                // exact replay the single-flight exists to prevent; caught by
+                // the Windows CI gate). Task.Run makes the flight in-progress
+                // the instant it is registered and releases the lock before
+                // any handler code runs. The first caller's cancellation
+                // token governs the shared flight (app-internal callers;
+                // cancellation is shutdown-level).
+                flight = Task.Run(() => RefreshCoreAsync(refreshToken, ct));
                 _refreshFlight = flight;
             }
         }
