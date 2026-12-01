@@ -77,12 +77,22 @@ public class PInvokeExportNameTests
     /// Real winspool.drv exports used by this assembly (per Microsoft Learn:
     /// spooler functions — winspool.drv / print spooler API). Undecorated
     /// names only; the string-less APIs have no A/W variants, and for the
-    /// string-taking ones we deliberately import the undecorated names.
+    /// string-taking ones we deliberately import the undecorated names
+    /// (CharSet.Ansi resolves them). The set covers BOTH consumers in this
+    /// assembly: SpoolerChangeWatcher (Open/ClosePrinter + the
+    /// change-notification trio) and RawGdiPrinter (the classic raw-print
+    /// spooler sequence OpenPrinter → StartDocPrinter → StartPagePrinter →
+    /// WritePrinter → EndPagePrinter → EndDocPrinter → ClosePrinter).
     /// </summary>
     private static readonly HashSet<string> RealWinspoolExports =
     [
         "OpenPrinter",
         "ClosePrinter",
+        "StartDocPrinter",
+        "StartPagePrinter",
+        "WritePrinter",
+        "EndPagePrinter",
+        "EndDocPrinter",
         "FindFirstPrinterChangeNotification",
         "FindNextPrinterChangeNotification",
         "FindClosePrinterChangeNotification",
