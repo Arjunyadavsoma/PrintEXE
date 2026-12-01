@@ -1,5 +1,89 @@
 # PrintShop Companion — Changelog
 
+## v1.0.2 — 2026-12-01 — Production device-authentication + sync-failure fixes
+
+Root-caused from the production log (companion-20261201): heartbeat 401,
+DeviceTokenRejectedException on restore, /auth/refresh 401 ("invalid,
+expired, or already used"), device reported NOT paired, order sync dead —
+while shopkeeper login succeeded. Full investigation report and evidence:
+docs/DEVICE-AUTH-INCIDENT-2026-12-01.md (in the SaaS repository).
+
+### Root causes fixed (client side — the server-side fixes are in
+printshop-saas commits 56fdd95 + c675393)
+- **Single-flight refresh (HttpShopBackend).** The refresh token is
+  single-use; two concurrent 401s (sync tick + UI request) both called
+  /auth/refresh with the SAME token — the loser was a genuine replay and
+  the server 401'd it ("already used"), killing a session that had just
+  rotated successfully. Concurrent refreshes for the same token now share
+  ONE in-flight request; every caller resumes with the same rotated
+  session.
+- **Confirmed-401 refresh → honest session death.** A 401 from
+  /auth/refresh (the server's replay/expiry guard is authoritative) now
+  clears the in-memory session, fires SessionRevoked, and the App clears
+  the PERSISTED session (device token preserved — separate credential).
+  No more retrying a known-dead token forever; no more "authenticated but
+  nothing syncs". Network failures and 5xx never revoke — only a
+  server-confirmed rejection does.
+- **WinspoolClosePrinter EntryPointNotFoundException (SpoolerChangeWatcher).**
+  The P/Invoke declared a method named WinspoolClosePrinter without an
+  EntryPoint — winspool.drv has no such export (the real one is
+  ClosePrinter), so every watcher shutdown threw and the watcher disabled
+  itself. Fixed with EntryPoint = "ClosePrinter"; the reflection gate in
+  PInvokeExportNameTests now validates EVERY winspool.drv import against
+  the real documented export list, so this class of bug fails the build
+  on every OS.
+- **Snapshot empty-vs-failure semantics (SyncEngine + ShopDataStore).**
+  An authoritative EMPTY shop snapshot now CLEARS stale local orders
+  (previously ignored via a Count > 0 guard — deleted/cancelled orders
+  lingered forever). A FAILED snapshot (network) or a REJECTED device
+  token preserves the last good orders. GetShopSnapshotAsync now throws
+  typed exceptions (DeviceTokenRejectedException vs generic) instead of
+  returning null, so the SyncEngine categorizes precisely.
+- **Last-sync-error surface.** ShopDataStore tracks the failure category
+  (offline | device-token-rejected | session-expired | snapshot-failed)
+  with human-readable text; the Sync Center shows it under "Last
+  successful sync" so stale data is never silently presented as current.
+  Snapshot exceptions were Debug-only logging — now Warning with
+  sanitized details (tokens never appear: they travel in headers, which
+  are never logged).
+- **DiagnosticsService was never registered in DI** — the Diagnostics
+  page threw "Cannot resolve service" at runtime, so the one surface that
+  could have diagnosed the incident was dead. Registered (optional
+  dependencies degrade to null, never throw).
+- **Phase 8 observability:** the diagnostics snapshot now carries pairing
+  state, heartbeat result, snapshot order count, last successful sync
+  timestamp, Socket.IO state, REST poll result, and the last sync-error
+  category — non-secret identifiers/counts/timestamps only.
+
+### Tests (new)
+- RefreshSingleFlightTests: concurrent same-token refreshes → exactly ONE
+  HTTP request; different-token refreshes run separately; confirmed 401 →
+  session cleared + SessionRevoked; network/5xx → session preserved;
+  snapshot empty-clears / rejected-preserves / failed-preserves /
+  error-category lifecycle; ApplyShopSnapshot null-vs-empty.
+- PInvokeExportNameTests: every winspool.drv import must resolve to a
+  real documented export; the server-handle release import must map to
+  ClosePrinter.
+
+### What this does NOT change
+Device authentication strength (tokens are still validated server-side
+by hash; nothing accepts invalid tokens), print-outcome semantics
+(uncertain never auto-retried), the queue pipeline, or the pairing
+contracts. The SaaS-side root cause (per-instance cache replay guard on
+serverless) is fixed in the SaaS repository and required NO contract
+change here.
+
+### Known limitations (honest)
+- Physical-printer end-to-end verification requires a real Windows
+  machine + printer — NOT TESTED in this environment. Windows CI
+  (build-windows.yml + msi-validation) covers compile, unit/integration
+  suites, XAML compilation, packaging, and MSI validation.
+- After the SERVER deploy, every active shopkeeper session (web +
+  companion) needs one fresh login: tokens issued before the fix have
+  their rotation state only in a per-instance memory that no longer
+  participates. Refresh was already broken in production, so this is not
+  a regression — it is the one-time cost of the fix.
+
 ## v1.0.1 — 2026-11-30 — Security hardening + contract v1.2 + revoke/kill correctness
 
 Release candidate cut from main after windows-build + msi-validation both

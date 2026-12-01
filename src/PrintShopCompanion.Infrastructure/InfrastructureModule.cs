@@ -157,6 +157,16 @@ public static class InfrastructureModule
         services.AddSingleton<IPendingOpsQueue, SqlitePendingOpsQueue>();
         services.AddSingleton<SyncEngine>();
 
+        // Diagnostics — v1.0.2 fix: this registration was MISSING (the
+        // Diagnostics page resolved DiagnosticsService via
+        // GetRequiredService and threw "Cannot resolve service" at runtime —
+        // the whole diagnostics surface was dead, exactly when the
+        // 2026-12-01 production incident needed it). Optional constructor
+        // dependencies (queue stats/controller, printers, recovery state,
+        // ShopDataStore) resolve to null when not registered (the Worker has
+        // no UI store) — the service degrades, never throws.
+        services.AddSingleton<Diagnostics.DiagnosticsService>();
+
         return services;
     }
 }

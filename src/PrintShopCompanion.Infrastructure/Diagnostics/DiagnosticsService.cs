@@ -9,6 +9,7 @@ using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure.Queue;
 using PrintShopCompanion.Infrastructure.Storage;
+using PrintShopCompanion.Core.Services;
 
 /// <summary>
 /// Aggregates the agent's health into one model for the Diagnostics screen
@@ -36,6 +37,7 @@ public sealed class DiagnosticsService
     private readonly LocalStorageLayout _layout;
     private readonly ILogger<DiagnosticsService> _logger;
     private readonly DatabaseRecoveryState? _recovery;
+    private readonly ShopDataStore? _store;
 
     public DiagnosticsService(
         IOptionsMonitor<BackendOptions> backendOpts,
@@ -46,7 +48,8 @@ public sealed class DiagnosticsService
         IQueueDiagnostics? queueStats = null,
         IQueueController? queueController = null,
         IPrinterService? printers = null,
-        DatabaseRecoveryState? recovery = null)
+        DatabaseRecoveryState? recovery = null,
+        ShopDataStore? store = null)
     {
         _backendOpts = backendOpts;
         _backend = backend;
@@ -56,6 +59,7 @@ public sealed class DiagnosticsService
         _queueStats = queueStats;
         _queueController = queueController;
         _printers = printers;
+        _store = store;
         // Phase 9: recovery state is DI-optional so unit tests can construct
         // this service without a queue; production gets the DI singleton.
         _recovery = recovery ?? (queue as SqliteJobQueue)?.RecoveryState;
@@ -83,6 +87,30 @@ public sealed class DiagnosticsService
             snap.Errors.Add("Cloud heartbeat failed: " + ex.Message);
         }
         snap.BaseUrl = _backendOpts.CurrentValue.BaseUrl;
+
+        // Phase 8 (device-auth incident 2026-12-01): sync observability from
+        // the shared store — pairing state, heartbeat outcome, snapshot order
+        // count, last successful sync, realtime/poll state, last error
+        // category. Non-secret identifiers only; never tokens or documents.
+        try
+        {
+            snap.HeartbeatResult = snap.CloudReachable && snap.TokenValid ? "ok" : "failed";
+            snap.PairingState = !_backend.IsAuthenticated
+                ? "unpaired"
+                : snap.TokenValid ? "paired" : "rejected";
+            if (_store is not null)
+            {
+                snap.SnapshotOrderCount = _store.Orders.Count;
+                snap.LastSuccessfulSyncUtc = _store.LastSync == DateTimeOffset.MinValue ? null : _store.LastSync;
+                snap.LastSyncErrorCategory = _store.LastSyncError;
+                snap.RealtimeState = _store.RealtimeConnected ? "connected" : "disconnected";
+                snap.RestPollResult = _store.Online ? "ok" : "failed";
+            }
+        }
+        catch (Exception ex)
+        {
+            snap.Errors.Add("Sync observability collection failed: " + ex.Message);
+        }
 
         // Phase 9 (Stage 6): database recovery observability — health, last
         // recovery, error classification, retry counts. Never includes key
@@ -266,6 +294,24 @@ public sealed class DiagnosticsSnapshot
     public int? LastRecoverableJobs { get; set; }
     public int ConsecutiveDbFailures { get; set; }
     public List<string> RecentRecoveryEvents { get; set; } = new();
+
+    // ── Phase 8 (device-auth incident 2026-12-01): sync observability ──
+    // All fields are NON-SECRET identifiers/counts/timestamps/categories.
+    // Never tokens, headers, credentials, or customer document contents.
+    /// <summary>unpaired | pairing | paired | rejected — the device's pairing state as of collection.</summary>
+    public string? PairingState { get; set; }
+    /// <summary>heartbeat ok | heartbeat failed | not attempted.</summary>
+    public string? HeartbeatResult { get; set; }
+    /// <summary>Count of orders from the last successful shop snapshot (device or session path).</summary>
+    public int SnapshotOrderCount { get; set; }
+    /// <summary>Last successful sync (any path), or null if never.</summary>
+    public DateTimeOffset? LastSuccessfulSyncUtc { get; set; }
+    /// <summary>Socket.IO: connected | disconnected | never-started.</summary>
+    public string? RealtimeState { get; set; }
+    /// <summary>REST jobs poll: ok | failed | not-attempted (per the last poll cycle).</summary>
+    public string? RestPollResult { get; set; }
+    /// <summary>Category of the last sync failure (offline | device-token-rejected | session-expired | snapshot-failed), or null.</summary>
+    public string? LastSyncErrorCategory { get; set; }
 
     /// <summary>v0.7.17: actionable advice computed from the facts above (technique adapted from PrintHub's GetDiagnosticsAsync — MIT; docs/research/OPEN_SOURCE_FEATURE_EVIDENCE_MATRIX.md G1).</summary>
     public List<string> Recommendations { get; set; } = new();
