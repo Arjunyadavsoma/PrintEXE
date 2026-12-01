@@ -47,6 +47,22 @@ public sealed class DiagnosticsServiceTests
             NullLogger<SqliteJobQueue>.Instance);
     }
 
+    /// <summary>
+    /// StorageOptions with DeviceTokenPath EXPLICITLY pinned into the temp
+    /// root. Without this, LocalStorageLayout defaults DeviceTokenPath to the
+    /// v1 contract path (%AppData%/PrintEXE/device-token.dat) — a MACHINE-GLOBAL
+    /// path that rootOverride does not relocate. On the Windows CI runner other
+    /// DPAPI-capable tests in the same run persist tokens there, so
+    /// DiagnosticsSnapshot.CredentialsStored (which checks the layout's token
+    /// path) would read that pollution and the unpaired-path assertions would
+    /// fail on net10.0-windows only (run 319). Same isolation pattern as
+    /// AgentContractTests / SelfHealContractTests.
+    /// </summary>
+    private static StorageOptions HermeticStorageOptions(string root) => new()
+    {
+        DeviceTokenPath = Path.Combine(root, "Security", "device.dat"),
+    };
+
     private static DiagnosticsService NewService(string root, string baseUrl, SqliteJobQueue queue)
     {
         var backend = new HttpPrintShopBackend(
@@ -54,14 +70,14 @@ public sealed class DiagnosticsServiceTests
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = baseUrl }),
             NullLogger<HttpPrintShopBackend>.Instance,
             new LocalStorageLayout(
-                Options.Create(new StorageOptions()),
+                Options.Create(HermeticStorageOptions(root)),
                 rootOverride: root)); // v0.7.1: named arg — was misused as legacyRootOverride
         return new DiagnosticsService(
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = baseUrl }),
             backend,
             queue,
             new LocalStorageLayout(
-                Options.Create(new StorageOptions()),
+                Options.Create(HermeticStorageOptions(root)),
                 rootOverride: root), // v0.7.1: named arg — was misused as legacyRootOverride
             NullLogger<DiagnosticsService>.Instance,
             queueStats: queue);
