@@ -413,6 +413,7 @@ public class CommandExecutorTests
         public Task<CommandReportResult> ReportCommandStatusAsync(string commandId, string status, string? resultJson, CancellationToken ct = default)
             => Task.FromResult(new CommandReportResult(CommandId: "test", Status: "succeeded", UpdatedAt: DateTimeOffset.UtcNow));
         public Task<string> ExchangeDeviceTokenForJwtAsync(CancellationToken ct = default) => Task.FromResult("jwt");
+        public Task<bool> IsReachableAsync(CancellationToken ct = default) => Task.FromResult(true);
         public Task<HeartbeatResult> HeartbeatAsync(CancellationToken ct = default, string? printerName = null)
         {
             Heartbeats++;

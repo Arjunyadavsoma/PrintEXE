@@ -42,6 +42,7 @@ public class MagicLinkPairingServiceTests
             => Task.FromResult(new CommandReportResult(CommandId: "test", Status: "succeeded", UpdatedAt: DateTimeOffset.UtcNow));
         public Task<string> ExchangeDeviceTokenForJwtAsync(CancellationToken ct = default)
             => Task.FromResult("test-jwt");
+        public Task<bool> IsReachableAsync(CancellationToken ct = default) => Task.FromResult(true);
         public Task<HeartbeatResult> HeartbeatAsync(CancellationToken ct = default, string? printerName = null)
             => Task.FromResult(new HeartbeatResult(DateTimeOffset.UtcNow, TokenStillValid: true, RecommendedBackendVersion: null));
         public Task<TokenRotationResult> RotateDeviceTokenAsync(CancellationToken ct = default)

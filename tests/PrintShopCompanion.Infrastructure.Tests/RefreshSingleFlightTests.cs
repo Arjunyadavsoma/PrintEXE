@@ -242,6 +242,7 @@ public class SnapshotSemanticsTests
         public Task<IReadOnlyList<PendingCommand>> FetchPendingCommandsAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<CommandReportResult> ReportCommandStatusAsync(string commandId, string status, string? resultJson, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<string> ExchangeDeviceTokenForJwtAsync(CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<bool> IsReachableAsync(CancellationToken ct = default) => Task.FromResult(true);
         public Task<HeartbeatResult> HeartbeatAsync(CancellationToken ct = default, string? printerName = null) => throw new NotImplementedException();
         public Task<ShopSnapshot> GetShopSnapshotAsync(CancellationToken ct = default) => _snapshot();
         public Task<IReadOnlyList<PrintJobRecord>> FetchPendingJobsAsync(CancellationToken ct = default) => throw new NotImplementedException();

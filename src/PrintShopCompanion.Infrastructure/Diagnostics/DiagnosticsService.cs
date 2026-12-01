@@ -25,6 +25,16 @@ using PrintShopCompanion.Core.Services;
 /// state, queue counts, redacted settings names and log files. The redactor
 /// (decision D-06) is wired into the log pipeline itself, so log files in the
 /// bundle are already scrubbed.</para>
+///
+/// <para><b>v1.0.2 (incident 2026-12-01) — INDEPENDENT checks.</b> The old
+/// implementation conflated everything into one heartbeat call: a 401
+/// rejection (the backend ANSWERING!) was reported as "Reachable: False",
+/// and "Token valid" showed local credential PRESENCE, not backend validity.
+/// The new model separates: (1) network reachability — an answer at ANY HTTP
+/// status proves DNS+TCP+TLS+server, only transport failures are
+/// "unreachable"; (2) authentication — did the backend ACCEPT the credential;
+/// (3) registration — is there a server-confirmed device identity; each with
+/// its own timestamp and, for auth, the backend's stable error code.</para>
 /// </summary>
 public sealed class DiagnosticsService
 {
@@ -38,6 +48,9 @@ public sealed class DiagnosticsService
     private readonly ILogger<DiagnosticsService> _logger;
     private readonly DatabaseRecoveryState? _recovery;
     private readonly ShopDataStore? _store;
+
+    /// <summary>When this service last saw a successful heartbeat (its own check or a prior one).</summary>
+    private DateTimeOffset? _lastSuccessfulHeartbeatUtc;
 
     public DiagnosticsService(
         IOptionsMonitor<BackendOptions> backendOpts,
@@ -69,35 +82,21 @@ public sealed class DiagnosticsService
     public async Task<DiagnosticsSnapshot> CollectAsync(CancellationToken ct = default)
     {
         var snap = new DiagnosticsSnapshot { CollectedAt = DateTimeOffset.UtcNow };
-
-        // Cloud connectivity + auth (both degrade gracefully when the backend is down).
-        try
-        {
-            await _backend.HeartbeatAsync(ct);
-            snap.CloudReachable = true;
-            snap.TokenValid = true;
-            snap.DeviceRegistered = _backend.CurrentDevice is not null;
-            snap.DeviceId = _backend.CurrentDevice?.DeviceId;
-            snap.ShopId = _backend.CurrentShop?.ShopId is { } sid && sid != "" ? sid : _backend.CurrentShop?.Id;
-        }
-        catch (Exception ex)
-        {
-            snap.CloudReachable = false;
-            snap.TokenValid = _backend.IsAuthenticated;
-            snap.Errors.Add("Cloud heartbeat failed: " + ex.Message);
-        }
+        await CollectCloudAsync(snap, ct);
         snap.BaseUrl = _backendOpts.CurrentValue.BaseUrl;
 
+        // Last-known pairing identity (non-secret) — WHO this machine was
+        // paired as, even while the current credential is rejected. The
+        // incident's screenshot showed empty Device ID / Shop ID with no way
+        // to tell which shop the dead credential belonged to.
+        snap.LastKnownPairing = DevicePairingMetadataStore.Load(_layout);
+
         // Phase 8 (device-auth incident 2026-12-01): sync observability from
-        // the shared store — pairing state, heartbeat outcome, snapshot order
-        // count, last successful sync, realtime/poll state, last error
-        // category. Non-secret identifiers only; never tokens or documents.
+        // the shared store — snapshot order count, last successful sync,
+        // realtime/poll state, last error category. Non-secret identifiers
+        // only; never tokens or documents.
         try
         {
-            snap.HeartbeatResult = snap.CloudReachable && snap.TokenValid ? "ok" : "failed";
-            snap.PairingState = !_backend.IsAuthenticated
-                ? "unpaired"
-                : snap.TokenValid ? "paired" : "rejected";
             if (_store is not null)
             {
                 snap.SnapshotOrderCount = _store.Orders.Count;
@@ -196,15 +195,193 @@ public sealed class DiagnosticsService
                 hasDefaultPrinter: snap.PrinterIssues.All(i => !i.Contains("default", StringComparison.OrdinalIgnoreCase)) && snap.PrinterCount > 0,
                 selectedPrinterOffline: snap.PrinterIssues.Any(i => i.Contains("offline", StringComparison.OrdinalIgnoreCase)),
                 failedJobs: snap.QueueCounts.TryGetValue(JobStatus.Failed, out var failed) ? failed : 0);
+
+            // v1.0.2: recovery advice keyed on the backend's stable auth code —
+            // a generic "retry" must never be offered for permanent
+            // authorization failures (incident lesson).
+            if (snap.AuthErrorCode == "DEVICE_TOKEN_INVALID")
+                snap.Recommendations.Add("The saved device token is no longer recognized by the backend (revoked, deleted, or rotated past recovery) — pair this computer again from the web dashboard's Printer Setup page.");
+            else if (snap.AuthErrorCode == "DEVICE_DISABLED")
+                snap.Recommendations.Add("This device was disabled by the shopkeeper from the web dashboard (/shop/devices). Ask them to re-enable it — the saved credential stays valid and works again once re-enabled.");
+            else if (snap.AuthErrorCode == "TOKEN_OVERLAP_READ_ONLY")
+                snap.Recommendations.Add("The device token is mid-rotation: only heartbeat and read-only polling are accepted until the rotation completes. Use Sync now or restart the app to finish it.");
+            else if (snap.AuthErrorCode == "AUTH_CONFIGURATION_ERROR")
+                snap.Recommendations.Add("The BACKEND's authentication is misconfigured (server-side). Contact support — re-pairing and retrying cannot fix this.");
+            else if (!snap.CredentialsStored)
+                snap.Recommendations.Add("No device credentials are stored on this computer — pair it from the web dashboard's Printer Setup page to enable cloud printing.");
         }
         catch (Exception ex)
         {
             snap.Errors.Add("Disk check failed: " + ex.Message);
         }
 
-        _logger.LogInformation("Diagnostics collected: cloud={Cloud} db={Db} printers={Printers} errors={Errors}",
-            snap.CloudReachable, snap.DatabaseHealthy, snap.PrinterCount, snap.Errors.Count);
+        _logger.LogInformation("Diagnostics collected: cloud={Cloud} auth={Auth} code={Code} db={Db} printers={Printers} errors={Errors}",
+            snap.CloudReachable, snap.BackendAuthenticated, snap.AuthErrorCode ?? "-", snap.DatabaseHealthy, snap.PrinterCount, snap.Errors.Count);
         return snap;
+    }
+
+    /// <summary>
+    /// v1.0.2: the cloud block — three INDEPENDENT facts, each with its own
+    /// semantics. Reachability: ANY HTTP answer (2xx/401/403/500…) proves the
+    /// backend is reachable; only DNS/TCP/TLS/timeout failures report
+    /// unreachable. Authentication: the heartbeat's verdict on the credential
+    /// (2xx accepted / 401 rejected / 403 recognized-but-disabled).
+    /// Registration: a server-confirmed identity exists (set only by a
+    /// successful pairing/restore, never fabricated locally).
+    /// </summary>
+    private async Task CollectCloudAsync(DiagnosticsSnapshot snap, CancellationToken ct)
+    {
+        // Credential PRESENCE (local fact, not a validity claim): the DPAPI
+        // device token file (either path) or an in-memory token.
+        snap.CredentialsStored =
+            _backend.IsAuthenticated
+            || File.Exists(_layout.DeviceTokenPath)
+            || (_layout.LegacyDeviceTokenPath is { } lp && File.Exists(lp));
+        snap.CloudCheckUtc = DateTimeOffset.UtcNow;
+
+        string? authErrorCode = null;
+        Exception? cloudFailure = null;
+
+        if (snap.CredentialsStored)
+        {
+            // Authenticated probe: the heartbeat itself. Every categorized
+            // outcome below implies the backend ANSWERED (reachable = true);
+            // only transport failures mean unreachable.
+            try
+            {
+                await _backend.HeartbeatAsync(ct);
+                snap.CloudReachable = true;
+                snap.TokenValid = true;                  // backend ACCEPTED the credential
+                snap.BackendAuthenticated = true;
+                _lastSuccessfulHeartbeatUtc = DateTimeOffset.UtcNow;
+                snap.HeartbeatResult = "ok";
+            }
+            catch (DeviceTokenRejectedException ex)
+            {
+                // 401 — the backend ANSWERED: reachable, credential dead.
+                snap.CloudReachable = true;
+                snap.TokenValid = false;
+                snap.BackendAuthenticated = false;
+                authErrorCode = ex.ErrorCode ?? "DEVICE_TOKEN_INVALID";
+                snap.HeartbeatResult = "failed";
+                cloudFailure = ex;
+            }
+            catch (DeviceDisabledException ex)
+            {
+                // 403 — the credential is RECOGNIZED (valid); the device is
+                // disabled by the shopkeeper's explicit decision.
+                snap.CloudReachable = true;
+                snap.TokenValid = true;
+                snap.BackendAuthenticated = false;
+                authErrorCode = "DEVICE_DISABLED";
+                snap.HeartbeatResult = "failed";
+                cloudFailure = ex;
+            }
+            catch (BackendConfigurationException ex)
+            {
+                // 500 AUTH_CONFIGURATION_ERROR — the server's auth is broken.
+                // Reachable: yes. Credential verdict: unknown (never tested).
+                snap.CloudReachable = true;
+                snap.TokenValid = false;
+                snap.BackendAuthenticated = null;
+                authErrorCode = "AUTH_CONFIGURATION_ERROR";
+                snap.HeartbeatResult = "failed";
+                cloudFailure = ex;
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("Not paired", StringComparison.Ordinal))
+            {
+                // The credential FILE exists but could not be loaded (corrupt
+                // DPAPI blob / unreadable). No request was sent — probe
+                // reachability unauthenticated instead.
+                snap.TokenValid = false;
+                snap.BackendAuthenticated = null;
+                authErrorCode = "CREDENTIAL_UNREADABLE";
+                snap.HeartbeatResult = "not attempted";
+                cloudFailure = ex;
+                snap.CloudReachable = await _backend.IsReachableAsync(ct);
+                if (!snap.CloudReachable) authErrorCode = "NETWORK_UNAVAILABLE";
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw; // collection cancelled by the caller — not a verdict
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or TimeoutException)
+            {
+                // Transport-level failure: DNS / TCP / TLS / timeout. The
+                // ONLY honest "unreachable" verdict. TokenValid stays false:
+                // no evidence = no validity claim (credentials may still be
+                // stored — that fact is CredentialsStored, not validity).
+                snap.CloudReachable = false;
+                snap.TokenValid = false;
+                snap.BackendAuthenticated = null;
+                authErrorCode = "NETWORK_UNAVAILABLE";
+                snap.HeartbeatResult = "failed";
+                cloudFailure = ex;
+            }
+            catch (Exception ex)
+            {
+                // The backend answered but the response was unusable (parse
+                // error etc.) — reachable, verdict unknown.
+                snap.CloudReachable = true;
+                snap.BackendAuthenticated = null;
+                authErrorCode = "PROTOCOL_ERROR";
+                snap.HeartbeatResult = "failed";
+                cloudFailure = ex;
+            }
+        }
+        else
+        {
+            // UNPAIRED: no credentials to test. Reachability is probed
+            // WITHOUT authentication — GET /ready accepts any status as
+            // "answered". Authentication: not tested (null), never guessed.
+            snap.CloudReachable = await _backend.IsReachableAsync(ct);
+            snap.TokenValid = false;
+            snap.BackendAuthenticated = null;
+            authErrorCode = snap.CloudReachable ? "DEVICE_NOT_PAIRED" : "NETWORK_UNAVAILABLE";
+            snap.HeartbeatResult = "not attempted";
+        }
+
+        snap.AuthErrorCode = authErrorCode;
+        snap.LastHeartbeatUtc = _lastSuccessfulHeartbeatUtc;
+
+        // Registration: a server-CONFIRMED identity only — CurrentDevice is
+        // set exclusively by a successful pairing validation. Never
+        // fabricated from local state.
+        snap.DeviceRegistered = _backend.CurrentDevice is not null;
+        snap.DeviceId = _backend.CurrentDevice?.DeviceId;
+        snap.ShopId = _backend.CurrentShop?.ShopId is { } sid && sid != "" ? sid : _backend.CurrentShop?.Id;
+
+        // Pairing state for the UI, keyed on the CATEGORY (not the message).
+        snap.PairingState =
+            authErrorCode == "AUTH_CONFIGURATION_ERROR" ? "backend-misconfigured"
+            : !snap.CredentialsStored ? "unpaired"
+            : authErrorCode == "DEVICE_DISABLED" ? "disabled"
+            : authErrorCode is "DEVICE_TOKEN_INVALID" or "CREDENTIAL_UNREADABLE" ? "rejected"
+            : snap.BackendAuthenticated == true ? "paired"
+            : "connecting";
+
+        if (cloudFailure is not null)
+        {
+            snap.Errors.Add(cloudFailure is DeviceDisabledException or BackendConfigurationException
+                ? "Cloud check failed: " + cloudFailure.Message
+                : "Cloud heartbeat failed: " + cloudFailure.Message);
+        }
+        else if (authErrorCode == "DEVICE_NOT_PAIRED")
+        {
+            snap.Errors.Add("Not paired with a shop — pair this computer from the web dashboard's Printer Setup page.");
+        }
+        else if (authErrorCode == "NETWORK_UNAVAILABLE")
+        {
+            // Unpaired AND unreachable (the paired-and-unreachable case is
+            // covered by cloudFailure above): the reachability probe itself
+            // failed at the transport level. The Errors list must never be
+            // empty while CloudReachable is false — that silence was the
+            // exact gap the old test caught in this redesign.
+            snap.Errors.Add(
+                "Backend unreachable — no answer at the transport level (DNS/network/TLS). " +
+                "Cloud heartbeat not attempted (this computer has no stored device credential); " +
+                "check the internet connection, then pair from the web dashboard's Printer Setup page.");
+        }
     }
 
     /// <summary>
@@ -266,11 +443,35 @@ public sealed class DiagnosticsSnapshot
 {
     public DateTimeOffset CollectedAt { get; set; }
     public string? BaseUrl { get; set; }
+
+    /// <summary>v1.0.2 semantics: TRUE when the backend ANSWERED at the HTTP level (any status — 2xx, 401, 403, 500). FALSE only on transport failure (DNS/TCP/TLS/timeout). A 401 rejection is REACHABLE — the incident's screenshot wrongly showed otherwise.</summary>
     public bool CloudReachable { get; set; }
+
+    /// <summary>v1.0.2 semantics: the BACKEND's verdict on the credential (heartbeat accepted). NOT local credential presence — see <see cref="CredentialsStored"/>. True for a recognized-but-disabled device (403: the token hash matched).</summary>
     public bool TokenValid { get; set; }
+
+    /// <summary>The backend's stable error code for the auth check (DEVICE_TOKEN_INVALID / DEVICE_DISABLED / TOKEN_OVERLAP_READ_ONLY / AUTH_CONFIGURATION_ERROR / NETWORK_UNAVAILABLE / DEVICE_NOT_PAIRED / CREDENTIAL_UNREADABLE / PROTOCOL_ERROR), or null when everything succeeded.</summary>
+    public string? AuthErrorCode { get; set; }
+
+    /// <summary>Local fact: a device credential FILE (or in-memory token) exists. Presence is NOT validity — the incident's "Token valid: True" lied exactly this way.</summary>
+    public bool CredentialsStored { get; set; }
+
+    /// <summary>Backend authentication verdict: true (accepted), false (rejected/disabled), null (not tested — unpaired or unreachable).</summary>
+    public bool? BackendAuthenticated { get; set; }
+
+    /// <summary>When the reachability + authentication check ran (this collection).</summary>
+    public DateTimeOffset CloudCheckUtc { get; set; }
+
+    /// <summary>Last time a heartbeat succeeded through this service, or null if never.</summary>
+    public DateTimeOffset? LastHeartbeatUtc { get; set; }
+
     public bool DeviceRegistered { get; set; }
     public string? DeviceId { get; set; }
     public string? ShopId { get; set; }
+
+    /// <summary>Last-known pairing identity (non-secret) — survives credential rejection so support can see WHO this machine was paired as.</summary>
+    public DevicePairingMetadata? LastKnownPairing { get; set; }
+
     public bool DatabaseHealthy { get; set; }
     public string? QueueDbPath { get; set; }
     public bool? QueuePaused { get; set; }
@@ -298,7 +499,7 @@ public sealed class DiagnosticsSnapshot
     // ── Phase 8 (device-auth incident 2026-12-01): sync observability ──
     // All fields are NON-SECRET identifiers/counts/timestamps/categories.
     // Never tokens, headers, credentials, or customer document contents.
-    /// <summary>unpaired | pairing | paired | rejected — the device's pairing state as of collection.</summary>
+    /// <summary>unpaired | pairing | paired | rejected | disabled | backend-misconfigured | connecting — the device's pairing state as of collection.</summary>
     public string? PairingState { get; set; }
     /// <summary>heartbeat ok | heartbeat failed | not attempted.</summary>
     public string? HeartbeatResult { get; set; }
@@ -316,6 +517,12 @@ public sealed class DiagnosticsSnapshot
     /// <summary>v0.7.17: actionable advice computed from the facts above (technique adapted from PrintHub's GetDiagnosticsAsync — MIT; docs/research/OPEN_SOURCE_FEATURE_EVIDENCE_MATRIX.md G1).</summary>
     public List<string> Recommendations { get; set; } = new();
 
+    /// <summary>
+    /// v1.02 semantics: healthy requires the backend to be reachable AND to
+    /// have ACCEPTED the credential AND a registered device — an answered 401
+    /// no longer counts as "cloud ok" (the old Healthy computed only
+    /// reachability-flags that lied during the incident).
+    /// </summary>
     public bool Healthy => CloudReachable && TokenValid && DeviceRegistered && DatabaseHealthy && Errors.Count == 0;
 
     /// <summary>Pure rule set — static so tests drive it without services.</summary>

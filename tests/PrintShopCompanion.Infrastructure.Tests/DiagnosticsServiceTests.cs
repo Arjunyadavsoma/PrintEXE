@@ -89,9 +89,16 @@ public sealed class DiagnosticsServiceTests
         var svc = NewService(root, "http://127.0.0.1:1", queue);
         var snap = await svc.CollectAsync();
 
-        Assert.False(snap.CloudReachable);
+        // v1.0.2 semantics — three INDEPENDENT facts:
+        Assert.False(snap.CloudReachable);        // transport-level failure = unreachable
+        Assert.False(snap.CredentialsStored);     // fresh temp root: no credential file
+        Assert.Null(snap.BackendAuthenticated);   // never guessed when unpaired
+        Assert.Equal("NETWORK_UNAVAILABLE", snap.AuthErrorCode);
+        Assert.Equal("not attempted", snap.HeartbeatResult); // no credential to heartbeat with
         Assert.False(snap.Healthy);
-        Assert.Contains(snap.Errors, e => e.Contains("heartbeat", StringComparison.OrdinalIgnoreCase));
+        // An unreachable backend MUST leave a trace in Errors — the incident
+        // lesson: a silent failure is indistinguishable from a healthy one.
+        Assert.Contains(snap.Errors, e => e.Contains("unreachable", StringComparison.OrdinalIgnoreCase));
         Assert.True(snap.DatabaseHealthy);
     }
 

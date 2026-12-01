@@ -133,14 +133,21 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             Token = deviceToken,
             IssuedAt = DateTimeOffset.UtcNow
         };
-        _shop = new ShopInfo
+        // v1.0.2 fix: keep a REAL shop context when the caller already knows
+        // it (PairWithTicketAsync resolves the shop from the pair response
+        // BEFORE calling in) — previously this placeholder clobbered it, so a
+        // ticket-paired device lost its shop id until the first snapshot.
+        if (_shop is null || string.IsNullOrEmpty(_shop.Id))
         {
-            Id = "",
-            Slug = "",
-            Name = "(validating...)",
-            BaseUrl = baseUri,
-            ApiBasePath = o.ApiBasePath
-        };
+            _shop = new ShopInfo
+            {
+                Id = "",
+                Slug = "",
+                Name = "(validating...)",
+                BaseUrl = baseUri,
+                ApiBasePath = o.ApiBasePath
+            };
+        }
 
         try
         {
@@ -155,6 +162,15 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
                 "Device token validation failed. The token may be invalid, expired, or revoked. " +
                 "Generate a new one from the web dashboard's Printer Setup page.", ex);
         }
+
+        // v1.0.2: persist the LAST-KNOWN pairing identity (non-secret ids/names
+        // only) so diagnostics can show who this machine was paired as even
+        // while a later credential is being rejected. Best-effort — a metadata
+        // write failure never fails the pairing itself.
+        TryUpdatePairingMetadata(
+            shopId: _shop?.Id is { Length: > 0 } sid ? sid : null,
+            shopName: _shop?.Name is { Length: > 0 } sname && !sname.StartsWith('(') ? sname : null,
+            verified: true);
 
         // Persist the token via the atomic DPAPI helper (.tmp/.bak/verify —
         // the same safety pattern used for rotation).
@@ -326,9 +342,10 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         AddAuth(req);
         using var resp = await _http.SendAsync(req, ct);
-        await EnsureNotDisabledAsync(resp, ct);   // 403 → DeviceDisabledException
+        await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend");
+            throw await DeviceTokenRejectedAsync(resp, ct);
+        await EnsureNotBackendMisconfiguredAsync(resp, ct);
         resp.EnsureSuccessStatusCode();
 
         var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<PendingCommandsEnvelopeDto>>(Json, ct)
@@ -404,7 +421,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var resp = await _http.SendAsync(req, ct);
         await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend");
+            throw await DeviceTokenRejectedAsync(resp, ct);
         resp.EnsureSuccessStatusCode();
 
         var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<ReportCommandResponseDto>>(Json, ct)
@@ -466,7 +483,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var resp = await _http.SendAsync(req, ct);
         await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend (token may be revoked or expired)");
+            throw await DeviceTokenRejectedAsync(resp, ct, "token exchange");
         resp.EnsureSuccessStatusCode();
 
         var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<AgentTokenResponseDto>>(Json, ct)
@@ -505,7 +522,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
         {
             _logger.LogWarning("Shop snapshot: device token rejected (revoked or rotated away)");
-            throw new DeviceTokenRejectedException("Device token rejected by backend (shop snapshot)");
+            throw await DeviceTokenRejectedAsync(resp, ct, "shop snapshot");
         }
         resp.EnsureSuccessStatusCode();
 
@@ -516,6 +533,26 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             _logger.LogWarning("Shop snapshot: no shop in response");
             throw new InvalidOperationException("Shop snapshot response had no shop");
         }
+
+        // v1.0.2: the snapshot is where a paste-token-paired device learns its
+        // REAL shop identity (the pair-with-token flow seeds an empty shop and
+        // the heartbeat response carries no shopId). Capture it in-memory AND
+        // in the non-secret pairing metadata so diagnostics can show the shop
+        // even while a credential is being rejected later.
+        if (_shop is null || _shop.Id == "" || _shop.Name == "(validating...)" || _shop.Name == "(restored — shop name pending first sync)")
+        {
+            var o = _opts.CurrentValue;
+            _shop = new ShopInfo
+            {
+                Id = d.Shop.Id,
+                Slug = d.Shop.Slug,
+                Name = d.Shop.Name,
+                BaseUrl = new Uri(o.BaseUrl),
+                ApiBasePath = o.ApiBasePath,
+            };
+        }
+        TryUpdatePairingMetadata(shopId: d.Shop.Id, shopName: d.Shop.Name, verified: true);
+
         return new ShopSnapshot
         {
             ShopName = d.Shop.Name,
@@ -582,7 +619,8 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var resp = await _http.SendAsync(req, ct);
         await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend");
+            throw await DeviceTokenRejectedAsync(resp, ct);
+        await EnsureNotBackendMisconfiguredAsync(resp, ct);
         resp.EnsureSuccessStatusCode();
 
         var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<AgentHeartbeatResponseDto>>(Json, ct)
@@ -608,7 +646,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var resp = await _http.SendAsync(req, ct);
         await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend");
+            throw await DeviceTokenRejectedAsync(resp, ct);
         resp.EnsureSuccessStatusCode();
 
         var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<PendingJobsEnvelopeDto>>(Json, ct)
@@ -664,7 +702,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var resp = await _http.SendAsync(req, ct);
         await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend");
+            throw await DeviceTokenRejectedAsync(resp, ct);
         resp.EnsureSuccessStatusCode();
 
         var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<AgentJobStatusResponseDto>>(Json, ct)
@@ -717,7 +755,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var resp = await _http.SendAsync(req, ct);
         await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend");
+            throw await DeviceTokenRejectedAsync(resp, ct);
         resp.EnsureSuccessStatusCode();
 
         var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<JsonElement>>(Json, ct);
@@ -881,7 +919,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var resp = await _http.SendAsync(req, ct);
         await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend — rotation requires a currently-valid token");
+            throw await DeviceTokenRejectedAsync(resp, ct, "rotation requires a currently-valid token");
         resp.EnsureSuccessStatusCode();
 
         var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<TokenRotationResponseDto>>(Json, ct)
@@ -1090,7 +1128,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         using var resp = await _http.SendAsync(req, ct);
         await EnsureNotDisabledAsync(resp, ct);
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
-            throw new DeviceTokenRejectedException("Device token rejected by backend");
+            throw await DeviceTokenRejectedAsync(resp, ct);
         // 404 = job not found or not in this shop (tenant isolation)
         // 409 = job already in terminal state (completed/cancelled)
         resp.EnsureSuccessStatusCode();
@@ -1209,6 +1247,77 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     }
 
     /// <summary>
+    /// v1.0.2 (incident follow-up): 500 AUTH_CONFIGURATION_ERROR is a SERVER
+    /// configuration failure (e.g. missing DEVICE_TOKEN_PEPPER) — an operator
+    /// problem that re-pairing and retrying cannot fix. Detected on the two
+    /// probes the Diagnostics screen relies on (heartbeat + commands). Never
+    /// includes secret material; the code itself is the signal.
+    /// </summary>
+    private async Task EnsureNotBackendMisconfiguredAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        if (resp.StatusCode != System.Net.HttpStatusCode.InternalServerError) return;
+        var (code, _) = await ReadErrorAsync(resp, ct);
+        if (code == "AUTH_CONFIGURATION_ERROR")
+        {
+            throw new BackendConfigurationException(
+                "The backend's authentication is misconfigured (AUTH_CONFIGURATION_ERROR). " +
+                "This is a server-side problem — contact support; re-pairing will not fix it.");
+        }
+    }
+
+    /// <summary>
+    /// v1.0.2: build the 401 rejection WITH the backend's stable error code
+    /// (DEVICE_TOKEN_MISSING / DEVICE_TOKEN_INVALID / TOKEN_OVERLAP_READ_ONLY /
+    /// …) so the Diagnostics screen and recovery UX can route precisely. The
+    /// code is null on pre-code servers — callers treat null as
+    /// DEVICE_TOKEN_INVALID. Never includes token material.
+    /// </summary>
+    private async Task<DeviceTokenRejectedException> DeviceTokenRejectedAsync(
+        HttpResponseMessage resp, CancellationToken ct, string? context = null)
+    {
+        var (code, message) = await ReadErrorAsync(resp, ct);
+        var suffix = context is null ? "" : $" ({context})";
+        return new DeviceTokenRejectedException(
+            $"Device token rejected by backend{suffix}" +
+            (code is null ? "" : $" [{code}]") +
+            (string.IsNullOrWhiteSpace(message) ? "" : $": {message}"),
+            code);
+    }
+
+    /// <summary>
+    /// v1.0.2 (incident follow-up): UNAUTHENTICATED reachability probe. An
+    /// answer — ANY HTTP status, including 404/500 — proves DNS + TCP + TLS +
+    /// a speaking HTTP server, so the Diagnostics screen can finally report
+    /// "backend reachable" independently of authentication (the incident's
+    /// screenshot showed "Reachable: False" while the backend was answering
+    /// the heartbeat with 401). False ONLY on transport failure.
+    /// </summary>
+    public async Task<bool> IsReachableAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var o = _opts.CurrentValue;
+            if (string.IsNullOrWhiteSpace(o.BaseUrl)) return false;
+            var url = new Uri(new Uri(o.BaseUrl), $"{o.ApiBasePath.TrimStart('/')}/ready");
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.UserAgent.Add(new ProductInfoHeaderValue("PrintShopCompanion", ThisApp.Version));
+            using var resp = await _http.SendAsync(req, timeoutCts.Token);
+            // ANY status code is an ANSWER — the backend is reachable.
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw; // the CALLER cancelled — not a reachability verdict
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or TimeoutException)
+        {
+            return false; // DNS / TCP / TLS / probe timeout — genuinely unreachable
+        }
+    }
+
+    /// <summary>
     /// Add <c>Authorization: Bearer &lt;deviceToken&gt;</c> to the request.
     /// This is the auth model the production backend expects per the
     /// integration guide (section 2.1). The previous v0.4.6 code used
@@ -1227,6 +1336,33 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         {
             try { req.Headers.Add(CompanionProtocol.AppVersionHeader, ThisApp.Version); }
             catch { /* header add is best-effort */ }
+        }
+    }
+
+    /// <summary>
+    /// v1.0.2: merge the latest known identity into the non-secret pairing
+    /// metadata file next to the device token (atomic write; null fields keep
+    /// their previous values). Never throws — diagnostics metadata is never
+    /// security state.
+    /// </summary>
+    private void TryUpdatePairingMetadata(string? shopId = null, string? shopName = null, bool verified = false)
+    {
+        try
+        {
+            var existing = DevicePairingMetadataStore.Load(_layout) ?? new DevicePairingMetadata();
+            DevicePairingMetadataStore.Save(_layout, existing with
+            {
+                AgentId = _serverAgentId ?? existing.AgentId,
+                ShopId = shopId ?? existing.ShopId,
+                ShopName = shopName ?? existing.ShopName,
+                DeviceName = _device?.Hostname ?? Environment.MachineName,
+                PairedAtUtc = verified ? DateTimeOffset.UtcNow : existing.PairedAtUtc,
+                LastVerifiedUtc = verified ? DateTimeOffset.UtcNow : existing.LastVerifiedUtc,
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Pairing metadata update skipped (non-fatal)");
         }
     }
 

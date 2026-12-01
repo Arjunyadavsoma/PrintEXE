@@ -121,6 +121,20 @@ public interface IPrintShopBackend
     Task<HeartbeatResult> HeartbeatAsync(CancellationToken cancellationToken = default, string? printerName = null);
 
     /// <summary>
+    /// v1.0.2 (incident follow-up): UNAUTHENTICATED reachability probe —
+    /// <c>GET {BaseUrl}/api/v1/ready</c> with a short timeout. Returns true
+    /// when the backend answered with ANY HTTP status (including 404/500 — an
+    /// answer proves DNS + TCP + TLS + an HTTP server); false ONLY on a
+    /// transport-level failure (DNS, TCP, TLS, timeout). Works on an unpaired
+    /// device (no credentials needed), so the Diagnostics screen can report
+    /// "backend reachable" independently of authentication — the 2026-12-01
+    /// incident showed a heartbeat 401 misreported as "Reachable: False".
+    /// Never throws for probe failures (returns false); propagates only
+    /// caller cancellation.
+    /// </summary>
+    Task<bool> IsReachableAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Rotate the device credential: POST /api/v1/companion/token/rotate with
     /// the CURRENT token; the backend returns a NEW 64-hex device token ONCE
     /// and keeps accepting the old token for a short (10-minute) overlap so an
@@ -376,6 +390,19 @@ public sealed class SpoolerOutcomeUncertainException : Exception
 }
 
 /// <summary>
+/// The backend answered 500 with code AUTH_CONFIGURATION_ERROR: the SERVER's
+/// authentication configuration is broken (e.g. DEVICE_TOKEN_PEPPER missing in
+/// production). This is an OPERATOR problem — not a client credential problem
+/// and not a network problem. Retrying cannot fix it and re-pairing cannot fix
+/// it; the client must surface it as a backend configuration failure (and must
+/// NOT hammer the backend with retries or misreport it as a rejected token).
+/// </summary>
+public sealed class BackendConfigurationException : InvalidOperationException
+{
+    public BackendConfigurationException(string message) : base(message) { }
+}
+
+/// <summary>
 /// The backend answered 401 UNAUTHORIZED to a device-token-authenticated
 /// call: the token is unknown, revoked, or expired — the credential is dead
 /// and retrying can never succeed. Distinct from
@@ -388,8 +415,26 @@ public sealed class SpoolerOutcomeUncertainException : Exception
 /// rejected" from "network down": a rejection must trip the circuit breaker
 /// (stop polling, clear the credential, surface re-pairing) instead of
 /// hammering the backend forever — the endless-401 loop seen in the field.</para>
+/// <para>v1.0.2 (incident follow-up): <see cref="ErrorCode"/> carries the
+/// backend's machine-readable code when the server sent one —
+/// DEVICE_TOKEN_MISSING / DEVICE_TOKEN_INVALID / DEVICE_DISABLED /
+/// TOKEN_OVERLAP_READ_ONLY / AUTH_CONFIGURATION_ERROR (see the SaaS
+/// withDeviceAuth contract). Null on servers that predate the codes (or
+/// non-JSON error bodies) — callers must treat null as DEVICE_TOKEN_INVALID.</para>
 /// </summary>
 public sealed class DeviceTokenRejectedException : InvalidOperationException
 {
-    public DeviceTokenRejectedException(string message) : base(message) { }
+    public DeviceTokenRejectedException(string message, string? errorCode = null) : base(message)
+    {
+        ErrorCode = errorCode;
+    }
+
+    /// <summary>
+    /// The backend's stable error code (SaaS with-auth contract), or null when
+    /// the server did not send one. Never a token or secret.
+    /// </summary>
+    public string? ErrorCode { get; }
+
+    /// <summary>Convenience: a code-safe display string for logs/diagnostics (no secrets).</summary>
+    public string CodeOrUnknown => ErrorCode ?? "DEVICE_TOKEN_INVALID";
 }

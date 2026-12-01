@@ -175,6 +175,7 @@ public class JobProcessorPauseResumeTests
         public Task<IReadOnlyList<PendingCommand>> FetchPendingCommandsAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<CommandReportResult> ReportCommandStatusAsync(string commandId, string status, string? resultJson, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<string> ExchangeDeviceTokenForJwtAsync(CancellationToken ct = default) => Task.FromResult("jwt");
+        public Task<bool> IsReachableAsync(CancellationToken ct = default) => Task.FromResult(true);
         public Task<HeartbeatResult> HeartbeatAsync(CancellationToken ct = default, string? printerName = null)
             => Task.FromResult(new HeartbeatResult(ServerTime: DateTimeOffset.UtcNow, TokenStillValid: true, RecommendedBackendVersion: null));
         public Task<TokenRotationResult> RotateDeviceTokenAsync(CancellationToken ct = default)
