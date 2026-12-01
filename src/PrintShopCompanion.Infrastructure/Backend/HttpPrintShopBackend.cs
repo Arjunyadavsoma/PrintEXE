@@ -561,6 +561,62 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         };
     }
 
+    /// <summary>
+    /// Device linking (Phase 3): GET /api/v1/agents/me — the current-device
+    /// status endpoint, device-token-authed. NON-SECRET response (no token
+    /// material, no hashes). Used by PrintEXE for:
+    /// <list type="bullet">
+    ///   <item>link validation immediately after registration (proves the
+    ///     freshly-issued credential authenticates and the row is enabled);</item>
+    ///   <item>startup resolution (Linked vs DeviceRejected vs DeviceDisabled);</item>
+    ///   <item>the Device Link page's "Refresh connection" action;</item>
+    ///   <item>the reliable revocation self-discovery path when Socket.IO is
+    ///     down (a deleted row answers 401 DEVICE_TOKEN_INVALID here).</item>
+    /// </list>
+    /// Throws <see cref="DeviceTokenRejectedException"/> on 401 (revoked /
+    /// rotated away / row deleted) and surfaces 403 DEVICE_DISABLED via
+    /// <see cref="EnsureNotDisabledAsync"/> — the same classification the
+    /// heartbeat path uses, so the DeviceLinkState coordinator can transition
+    /// to DeviceRejected / DeviceDisabled precisely.
+    /// </summary>
+    public async Task<DeviceLinkStatus> GetAgentStatusAsync(CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("agents/me");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Device link status: device token rejected (revoked or rotated away)");
+            throw await DeviceTokenRejectedAsync(resp, ct, "agents/me");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<AgentStatusDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d is null)
+        {
+            _logger.LogWarning("Device link status: empty data in response");
+            throw new InvalidOperationException("agents/me response had no data");
+        }
+        return new DeviceLinkStatus
+        {
+            AgentId = d.AgentId,
+            Name = d.Name,
+            MachineId = d.MachineId,
+            ShopId = d.ShopId,
+            ShopName = d.ShopName,
+            IsEnabled = d.IsEnabled,
+            Presence = d.Presence ?? "offline",
+            LastSeenAt = d.LastSeenAt,
+            RegisteredAt = d.RegisteredAt,
+            AppVersion = d.AppVersion,
+            Os = d.Os,
+        };
+    }
+
     private sealed class ShopSnapshotDto
     {
         [JsonPropertyName("shop")]

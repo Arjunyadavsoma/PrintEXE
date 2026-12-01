@@ -87,6 +87,13 @@ public sealed record DeviceToken
     public DateTimeOffset IssuedAt { get; init; } = DateTimeOffset.UtcNow;
 
     /// <summary>
+    /// Device linking (Phase 2/3): the shop name resolved server-side at
+    /// registration. Used by the Device Link UI; null for tokens restored
+    /// from older bundles that predate the field.
+    /// </summary>
+    public string? ShopName { get; init; }
+
+    /// <summary>
     /// The companion API protocol version returned by the backend during
     /// pairing (contract §16: protocolVersion=1 for this contract). The
     /// companion stores it and refuses to operate against a backend that
@@ -127,4 +134,40 @@ public sealed record StoredCredentials
 {
     public ShopSession? Session { get; init; }
     public DeviceToken? DeviceToken { get; init; }
+
+    /// <summary>
+    /// Device linking (Phase 3): a stable client-generated GUID identifying
+    /// the physical machine. NON-SECRET by design — a dedupe/re-link/audit
+    /// hint sent to the server at registration so it can answer 409
+    /// DEVICE_ALREADY_LINKED instead of minting a second row for the same PC.
+    /// Generated once on first "Link this device" and reused for every
+    /// re-link. Null for credential bundles that predate the device-linking
+    /// program (legacy installs).
+    /// </summary>
+    public string? MachineId { get; init; }
+}
+
+/// <summary>
+/// Device linking (Phase 3): the server-validated current-device status
+/// returned by <c>GET /api/v1/agents/me</c>. NON-SECRET — no token material,
+/// no hashes. Used by the Device Link page (link validation, startup
+/// resolution, Refresh-connection action) and as the reliable revocation
+/// self-discovery path when Socket.IO is down.
+/// </summary>
+public sealed record DeviceLinkStatus
+{
+    public required string AgentId { get; init; }
+    public required string Name { get; init; }
+    public string? MachineId { get; init; }
+    public required string ShopId { get; init; }
+    public string? ShopName { get; init; }
+    public required bool IsEnabled { get; init; }
+
+    /// <summary>"fresh" | "stale" | "offline" — derived from lastSeenAt vs the server clock.</summary>
+    public required string Presence { get; init; }
+
+    public DateTimeOffset? LastSeenAt { get; init; }
+    public DateTimeOffset? RegisteredAt { get; init; }
+    public string? AppVersion { get; init; }
+    public string? Os { get; init; }
 }
