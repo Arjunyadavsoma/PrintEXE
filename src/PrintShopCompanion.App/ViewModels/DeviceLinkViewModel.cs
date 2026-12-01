@@ -153,24 +153,99 @@ public partial class DeviceLinkViewModel : ObservableObject
         }
     }
 
-    /// <summary>State C → "Refresh connection" — re-fetch /agents/me.</summary>
+    /// <summary>State C → "Refresh connection" — re-fetch /agents/me and update
+    /// the DeviceLinkState status (Linked / DeviceRejected / DeviceDisabled).
+    /// A network failure transitions to Reconnecting (bounded backoff is the
+    /// Reconnect command's job); a confirmed rejection transitions to
+    /// DeviceRejected. Never retries auth verdicts blindly.</summary>
     [RelayCommand]
     private async Task RefreshConnectionAsync()
     {
-        // RefreshConnection is a read-only status re-fetch; the actual HTTP
-        // call lives on the print backend. This command is wired in Phase 5
-        // alongside the reconnect/backoff work — for now it re-derives state.
-        await Task.CompletedTask;
-        RefreshDerived();
+        _isBusy = true;
+        try
+        {
+            var status = await _linking.RefreshStatusAsync();
+            if (status.IsEnabled)
+                _state.Transition(DeviceLinkPhase.Linked, status: status, message: null);
+            else
+                _state.Transition(DeviceLinkPhase.DeviceDisabled, status: status,
+                    message: "This device was disabled by the shopkeeper. Ask them to re-enable it.");
+        }
+        catch (DeviceTokenRejectedException)
+        {
+            _state.Transition(DeviceLinkPhase.DeviceRejected,
+                message: "This device was rejected by the server. Use Re-link to recover.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            // Network failure — never a credential verdict. Mark Reconnecting;
+            // the Reconnect command runs the bounded-backoff retry loop.
+            _state.Transition(DeviceLinkPhase.Reconnecting,
+                message: "Cannot reach the server. Use Reconnect to retry.");
+        }
+        catch (Exception ex)
+        {
+            _state.Transition(_state.State, message: $"Could not refresh status: {ex.Message}");
+        }
+        finally
+        {
+            _isBusy = false;
+        }
     }
 
-    /// <summary>State C → "Reconnect" (kicks the heartbeat/sync reconnect).</summary>
+    /// <summary>State C/Reconnecting → "Reconnect" — bounded-backoff retry loop
+    /// (quadratic + full jitter, cap 60s). Re-validates via /agents/me on each
+    /// attempt; on Linked recovery, restarts the cloud services. Auth verdicts
+    /// (401/403) break the loop immediately — they are not transient. Up to 5
+    /// attempts; afterwards the user is left in Reconnecting with a retry hint.</summary>
     [RelayCommand]
     private async Task ReconnectAsync()
     {
-        // Phase 5 wires the bounded-backoff reconnect loop here.
-        await Task.CompletedTask;
-        RefreshDerived();
+        _isBusy = true;
+        const int maxAttempts = 5;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            _state.Transition(DeviceLinkPhase.Reconnecting,
+                message: $"Reconnecting… (attempt {attempt} of {maxAttempts})");
+            try
+            {
+                var status = await _linking.RefreshStatusAsync();
+                if (status.IsEnabled)
+                {
+                    _state.Transition(DeviceLinkPhase.Linked, status: status, message: null);
+                    // Restart the cloud connection (heartbeat/sync/Socket.IO).
+                    if (Application.Current is App app) { _ = app.OnPairingSucceededAsync(); }
+                    return;
+                }
+                _state.Transition(DeviceLinkPhase.DeviceDisabled, status: status,
+                    message: "This device was disabled by the shopkeeper. Ask them to re-enable it.");
+                return;
+            }
+            catch (DeviceTokenRejectedException)
+            {
+                // Confirmed auth rejection — NOT transient. Stop retrying.
+                _state.Transition(DeviceLinkPhase.DeviceRejected,
+                    message: "This device was rejected by the server. Use Re-link to recover.");
+                return;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                // Transient — backoff and retry (unless this was the last attempt).
+                if (attempt == maxAttempts)
+                {
+                    _state.Transition(DeviceLinkPhase.Reconnecting,
+                        message: "Could not reconnect after several attempts. Check your connection and try again.");
+                    return;
+                }
+                var delay = PrintShopCompanion.App.Services.ReconnectBackoff.DelayFor(attempt);
+                await Task.Delay(delay);
+            }
+            catch (Exception ex)
+            {
+                _state.Transition(_state.State, message: $"Reconnect failed: {ex.Message}");
+                return;
+            }
+        }
     }
 
     /// <summary>State C/E → "Unlink" (T19) — confirm, then revoke server-side

@@ -70,6 +70,22 @@ public sealed class LinkingService
     }
 
     /// <summary>
+    /// Re-fetch the current-device status from GET /agents/me. Used by the
+    /// Device Link page's "Refresh connection" action and the Reconnect path.
+    /// Throws <see cref="DeviceTokenRejectedException"/> on 401 (caller →
+    /// DeviceRejected) and surfaces 403 DEVICE_DISABLED. Network failures
+    /// throw <see cref="HttpRequestException"/>/<see cref="TaskCanceledException"/>
+    /// (caller → Reconnecting with backoff — never a credential verdict).
+    /// </summary>
+    public async Task<DeviceLinkStatus> RefreshStatusAsync(CancellationToken ct = default)
+    {
+        var printBackend = _printBackend();
+        if (printBackend is null)
+            throw new InvalidOperationException("Backend not available.");
+        return await printBackend.GetAgentStatusAsync(ct);
+    }
+
+    /// <summary>
     /// Ensure a stable machineId exists in the DPAPI bundle, generating + persisting
     /// one on first link. Merge semantics: never wipes Session or DeviceToken.
     /// </summary>

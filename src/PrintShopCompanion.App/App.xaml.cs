@@ -338,21 +338,30 @@ public partial class App : Application
                     // Restore credentials — try BOTH paths:
                     //   1. The v0.4.7+ device-token flow (HttpPrintShopBackend.RestoreAsync)
                     //   2. The legacy shopkeeper session flow (HttpShopBackend.RestoreSession)
-                    //   3. (v0.7.18) Self-heal: if the shopkeeper session is valid but
-                    //      the device token was REJECTED by the backend (401 — dead,
-                    //      not merely unreachable), re-pair automatically with the
-                    //      session's authority: free this machine's stale device slot,
-                    //      register a fresh token, validate + persist it.
                     //
-                    // Two independent flags — the endless-401 lesson: a valid
-                    // shopkeeper session does NOT make the device token valid, and
-                    // starting the device-token cloud services (heartbeat 15s +
-                    // command poll 3s + Socket.IO) with a dead token just spams the
-                    // backend with 401s forever (v0.7.14 field log: 20+ requests in
-                    // 30 seconds). Cloud services start ONLY when devicePaired.
+                    // Device-linking program (Phase 4): the silent self-heal
+                    // auto-re-pair (old Path 3 — TryAutoRepairPairingAsync) is
+                    // RETIRED. It minted replacement devices and disabled other
+                    // rows without an explicit user decision — exactly the
+                    // "unsafe automatic re-pair behavior" the new architecture
+                    // forbids. The same primitives now live behind the explicit
+                    // "Link this device" / "Re-link" buttons in the Device Link
+                    // page (LinkingService). Startup instead drives the
+                    // DeviceLinkState coordinator from the restore verdict:
+                    //   devicePaired (verified via RestoreAsync heartbeat)
+                    //     → Linked (validated further via GET /agents/me)
+                    //   sessionRestored + auth rejection → DeviceRejected
+                    //     (keep session + queue; Device Link page offers Re-link)
+                    //   sessionRestored + no device token → AuthenticatedUnlinked
+                    //     (Device Link page offers Link)
+                    //   no session → SessionExpired/SignedOut → Login
+                    // Network failures never mint credentials and never change
+                    // the device state — the endless-401 lesson.
                     bool devicePaired = false;
                     bool sessionRestored = false;
                     var printShopBackend = _host.Services.GetRequiredService<IPrintShopBackend>() as HttpPrintShopBackend;
+                    var shopBackendForRestore = _host.Services.GetRequiredService<IShopBackend>() as HttpShopBackend;
+                    var linkState = _host.Services.GetRequiredService<PrintShopCompanion.App.Services.DeviceLinkState>();
 
                     // Path 1: device-token restore (the recommended v0.4.7+ flow).
                     if (hasSavedCredentials)
@@ -384,10 +393,9 @@ public partial class App : Application
                             var creds = await store.LoadAsync();
                             if (creds?.Session != null)
                             {
-                                var shopBackend = _host.Services.GetRequiredService<IShopBackend>() as HttpShopBackend;
-                                if (shopBackend != null)
+                                if (shopBackendForRestore != null)
                                 {
-                                    shopBackend.RestoreSession(creds.Session);
+                                    shopBackendForRestore.RestoreSession(creds.Session);
                                     sessionRestored = true;
                                     Log.Information("Legacy shopkeeper session restored in background");
                                 }
@@ -399,81 +407,123 @@ public partial class App : Application
                         }
                     }
 
-                    // Path 3 (v0.7.18): self-heal auto re-pair. ONLY on a confirmed
-                    // 401 rejection — a network outage must never trigger re-pairing
-                    // (it would mint throwaway devices and race the entitlement
-                    // limits). A 403 DEVICE_DISABLED is also excluded inside
-                    // LastRestoreWasAuthRejection: an admin-disable is an explicit
-                    // shopkeeper decision and must not be silently overridden.
-                    if (!devicePaired && sessionRestored && printShopBackend is { LastRestoreWasAuthRejection: true })
+                    // Device-linking Phase 4: drive DeviceLinkState from the verdict
+                    // and navigate. The old implicit devicePaired/sessionRestored
+                    // booleans are now projected through the explicit state machine
+                    // (STATE-MACHINE.md §1.3). No silent auto-repair.
+                    string navTarget = "Login";
+                    if (devicePaired && printShopBackend != null)
                     {
-                        devicePaired = await TryAutoRepairPairingAsync();
-                    }
-
-                    if (devicePaired)
-                    {
-                        // Credentials verified — NOW enter the app.
-                        Dispatcher.Invoke(() =>
+                        // Verified via RestoreAsync's heartbeat. Confirm + populate
+                        // status via GET /agents/me (the reliable status path). A
+                        // network failure here doesn't un-pair the device — the
+                        // heartbeat already proved the token; fall back to a
+                        // best-effort Linked status.
+                        PrintShopCompanion.Core.Models.DeviceLinkStatus? status = null;
+                        try
                         {
-                            restoreState.Succeeded();
-                            restoreState.Reset();
-                            nav.NavigateTo("Overview");
-                        });
-                        Log.Information("Auto sign-in succeeded — navigated to Overview");
+                            status = await printShopBackend.GetAgentStatusAsync();
+                        }
+                        catch (DeviceTokenRejectedException)
+                        {
+                            // Rare race: heartbeat validated but /agents/me rejected.
+                            // Treat as DeviceRejected — the user re-links from the
+                            // Device Link page. Session + queue preserved.
+                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceRejected,
+                                message: "This device was rejected by the server. Use Re-link to recover.");
+                            navTarget = "DeviceLink";
+                        }
+                        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+                        {
+                            // Network failure on the status call — the device IS
+                            // paired (heartbeat proved it); enter Linked with a
+                            // best-effort status. Cloud services will retry.
+                            Log.Warning(ex, "Linked, but /agents/me status check failed (non-fatal)");
+                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.Linked,
+                                status: null, message: "Linked (status unavailable — reconnecting).");
+                            navTarget = "Overview";
+                        }
+                        if (status is { IsEnabled: true })
+                        {
+                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.Linked, status: status);
+                            navTarget = "Overview";
+                        }
+                        else if (status is { IsEnabled: false })
+                        {
+                            // Heartbeat succeeded but the row is disabled — the
+                            // withDeviceAuth guard allows heartbeat for disabled
+                            // devices (presence update) but /agents/me reflects the
+                            // disabled state. Surface it honestly.
+                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceDisabled,
+                                status: status, message: "This device was disabled by the shopkeeper. Ask them to re-enable it.");
+                            navTarget = "DeviceLink";
+                        }
                     }
                     else if (sessionRestored)
                     {
-                        // v0.7.18: the shopkeeper session is valid, but there is NO
-                        // working device token (restore failed AND auto re-pair did
-                        // not succeed). Enter the app — shop data still syncs over
-                        // the shopkeeper JWT — but do NOT start the device-token
-                        // cloud services. This replaces the old behavior of starting
-                        // everything whenever "restored" was true (which treated a
-                        // valid session as a valid device and produced the endless
-                        // 401 loop). The UI stays honest: no live connection until
-                        // the device is paired again.
-                        Dispatcher.Invoke(() =>
+                        // Session valid, device NOT paired. Distinguish rejection
+                        // (explicit re-link needed) from "never linked / couldn't
+                        // verify" (Link / Retry). LastRestoreWasAuthRejection is
+                        // set by RestoreAsync ONLY on a confirmed 401 — a network
+                        // failure or a missing token file both leave it false,
+                        // which is correct: neither is a credential verdict.
+                        if (printShopBackend is { LastRestoreWasAuthRejection: true })
                         {
-                            restoreState.Succeeded();
-                            restoreState.Reset();
-                            nav.NavigateTo("Overview");
-                        });
+                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceRejected,
+                                message: "This device was rejected by the server. Use Re-link to recover.");
+                        }
+                        else
+                        {
+                            // No device token stored, OR a non-auth failure (network)
+                            // while a token file exists. Both land on AuthenticatedUnlinked
+                            // — the Device Link page offers Link (first time) or Retry.
+                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.AuthenticatedUnlinked,
+                                message: "This PC is not linked to a shop yet, or its link could not be verified. Use the Device Link page to link or retry.");
+                        }
+                        navTarget = "DeviceLink";
                         Log.Warning(
-                            "Auto sign-in succeeded, but the device is NOT paired — heartbeat/command-poll/Socket.IO stay stopped until re-pairing. Pair this PC from the web dashboard's Printer Setup page.");
+                            "Auto sign-in succeeded, but the device is NOT linked — heartbeat/command-poll/Socket.IO stay stopped until the shopkeeper links from the Device Link page.");
                     }
                     else
                     {
                         // Both restore paths failed — stay on Login and say why.
                         string reason = hasSavedCredentials
-                            ? "Couldn't sign in automatically — the saved session is no longer valid. Sign in again below, or pair with a new pairing code."
-                            : "Not paired yet — pair this computer with a pairing code from the web dashboard, or sign in.";
+                            ? "Couldn't sign in automatically — the saved session is no longer valid. Sign in again below."
+                            : "Sign in with your print shop account to begin.";
+                        linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.SignedOut, message: reason);
                         Dispatcher.Invoke(() => restoreState.Fail(reason));
                         Log.Information("Auto sign-in failed — staying on Login");
                         return; // no credentials → do NOT start background services
                     }
 
+                    // Credentials verified (or session-only) — enter the app.
+                    Dispatcher.Invoke(() =>
+                    {
+                        restoreState.Succeeded();
+                        restoreState.Reset();
+                        nav.NavigateTo(navTarget);
+                    });
+                    Log.Information("Auto sign-in resolved — navigated to {Target} (state={State})", navTarget, linkState.State);
+
                     // Start LOCAL background services — pass the shared token so
-                    // they all stop together on shutdown. ONLY after credentials
-                    // are verified: the previous code started the sync/print
-                    // pipeline unconditionally, so a device with a dead token kept
-                    // firing authenticated requests (and showed stale UI activity)
-                    // before the restore verdict was in.
+                    // they all stop together on shutdown. The local print queue
+                    // runs regardless of the device-link state (it is the local
+                    // authority); device-token cloud services start only when Linked.
                     await StartLocalPipelineAsync();
 
-                    if (!devicePaired)
+                    if (linkState.State != PrintShopCompanion.App.Services.DeviceLinkPhase.Linked)
                     {
-                        // v0.7.18: session-only sign-in. The device-token cloud
-                        // connection (Socket.IO + heartbeat + command poll) requires
-                        // a valid device token — starting it here is exactly the
-                        // endless-401 bug. Local print queue + shopkeeper-JWT sync
-                        // keep working; the user re-pairs from the dashboard.
+                        // Not Linked → do NOT start the device-token cloud connection
+                        // (heartbeat/command-poll/Socket.IO). Starting it with a dead
+                        // or absent token is the endless-401 bug. The user links from
+                        // the Device Link page; OnPairingSucceededAsync then starts
+                        // the cloud connection.
                         return;
                     }
 
                     // v1 contract §3 + §6 — start the realtime client (Socket.IO), the
                     // command poller (REST fallback + immediate on device.command.issued),
-                    // and a 15s heartbeat timer. These only run if the device is paired
-                    // (the realtime client + poller require a valid device token).
+                    // and a 15s heartbeat timer. These only run when Linked.
                     await StartCloudConnectionAsync();
                     await TryRotateStaleCredentialAsync();
                 }
@@ -1120,6 +1170,17 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// RETIRED (device-linking program Phase 4). The silent self-heal auto
+    /// re-pair that minted replacement devices and disabled other rows without
+    /// an explicit user decision. No call sites remain — the same primitives
+    /// (slot-free + register + validate + persist) now live behind the explicit
+    /// "Link this device" / "Re-link" buttons in <see cref="Services.LinkingService"/>,
+    /// driven by <see cref="Services.DeviceLinkState"/>. Kept only so the
+    /// diff is reviewable and any stray reflection/test reference doesn't break
+    /// the build; delete in a later cleanup once confirmed unused.
+    /// </summary>
+    [Obsolete("Retired by the device-linking program (Phase 4). Use LinkingService.LinkAsync/RelinkAsync instead.")]
     private async Task<bool> TryAutoRepairPairingAsync()
     {
         if (_appCts is { IsCancellationRequested: true }) return false;
