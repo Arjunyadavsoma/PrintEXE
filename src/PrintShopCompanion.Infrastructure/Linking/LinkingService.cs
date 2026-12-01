@@ -25,7 +25,7 @@ internal static class LinkingAppVersion
 
 /// <summary>
 /// Outcome of a link / re-link attempt. The DeviceLinkViewModel maps each to
-/// a distinct user-facing state (docs/device-linking/STATE-MACHINE.md T5–T9).
+/// a distinct user-facing state (docs/device-linking/DEVICE-STATE-MACHINE.md T5–T9).
 /// </summary>
 public enum LinkOutcome
 {

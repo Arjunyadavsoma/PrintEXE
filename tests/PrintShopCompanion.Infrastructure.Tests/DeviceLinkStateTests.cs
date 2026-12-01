@@ -5,7 +5,7 @@ using PrintShopCompanion.Core.Models;
 using Xunit;
 
 /// <summary>
-/// Phase 6 state-machine coverage (docs/device-linking/STATE-MACHINE.md §1).
+/// Phase 6 state-machine coverage (docs/device-linking/DEVICE-STATE-MACHINE.md §1).
 /// Every documented state, the convenience booleans the XAML binds to, the
 /// atomicity of Transition, the status-preservation semantics, and the
 /// repeated/out-of-order event safety the coordinator must have.
@@ -165,7 +165,7 @@ public sealed class DeviceLinkStateTests
     [Fact]
     public void The_full_journey_transitions_match_the_documented_flow()
     {
-        // STATE-MACHINE.md §1.2: the happy path + the two recovery paths.
+        // DEVICE-STATE-MACHINE.md §1.2: the happy path + the two recovery paths.
         var state = new DeviceLinkState();
 
         // First launch: SignedOut → Authenticating → AuthenticatedUnlinked

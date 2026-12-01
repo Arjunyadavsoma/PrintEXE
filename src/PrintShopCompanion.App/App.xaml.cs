@@ -411,7 +411,7 @@ public partial class App : Application
                     // Device-linking Phase 4: drive DeviceLinkState from the verdict
                     // and navigate. The old implicit devicePaired/sessionRestored
                     // booleans are now projected through the explicit state machine
-                    // (STATE-MACHINE.md §1.3). No silent auto-repair.
+                    // (DEVICE-STATE-MACHINE.md §1.3). No silent auto-repair.
                     string navTarget = "Login";
                     if (devicePaired && printShopBackend != null)
                     {

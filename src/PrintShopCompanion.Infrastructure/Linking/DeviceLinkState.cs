@@ -4,7 +4,7 @@ using PrintShopCompanion.Core.Models;
 
 /// <summary>
 /// Device linking (Phase 3): the explicit authentication/linking state
-/// machine owner for PrintEXE (docs/device-linking/STATE-MACHINE.md §1).
+/// machine owner for PrintEXE (docs/device-linking/DEVICE-STATE-MACHINE.md §1).
 ///
 /// <para>Replaces the implicit <c>devicePaired</c> / <c>sessionRestored</c> /
 /// <c>LastRestoreWasAuthRejection</c> booleans scattered through
@@ -82,7 +82,7 @@ public sealed class DeviceLinkState
 }
 
 /// <summary>
-/// The PrintEXE authentication/linking states (STATE-MACHINE.md §1).
+/// The PrintEXE authentication/linking states (DEVICE-STATE-MACHINE.md §1).
 /// Orthogonal recovery states (Reconnecting, SessionExpired, DeviceRejected,
 /// DeviceDisabled, NetworkUnavailable) are reachable from Linked/Auth'd states.
 /// </summary>
