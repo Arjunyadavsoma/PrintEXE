@@ -1,4 +1,4 @@
-namespace PrintShopCompanion.App.Tests;
+namespace PrintShopCompanion.Infrastructure.Tests;
 
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -57,7 +57,7 @@ public sealed class DeviceLinkHttpContractTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { /* best-effort */ }
     }
 
-    private async Task SignInAsync() =>
+    private async Task<ShopSession> SignInAsync() =>
         await _shop.LoginAsync(FakeLinkServer.TestEmail, FakeLinkServer.TestPassword);
 
     // ── RegisterDeviceForLinkAsync ───────────────────────────────────
@@ -151,26 +151,31 @@ public sealed class DeviceLinkHttpContractTests : IDisposable
     [Fact]
     public async Task RevokeDeviceAsync_returns_false_on_network_failure_never_a_verdict()
     {
-        await SignInAsync();
+        var session = await SignInAsync();
         using var dead = new HttpShopBackend(
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = "http://127.0.0.1:9" }),
             NullLogger<HttpShopBackend>.Instance);
+        dead.RestoreSession(session);
 
         // Connection refused → false (retryable), NOT a revocation claim.
         Assert.False(await dead.RevokeDeviceAsync("agent-any"));
     }
 
     [Fact]
-    public async Task RevokeDeviceAsync_returns_false_when_the_session_is_dead()
+    public async Task RevokeDeviceAsync_surfaces_PrintShopApiException_when_the_session_is_dead()
     {
         await SignInAsync();
         var token = await _shop.RegisterDeviceForLinkAsync(
             "Front PC", machineId: "machine-rev-c-2", platform: "windows", appVersion: "1.0.3");
 
         _server.KillAllAccountSessions();
-        // The auto-refresh also fails → the 401 surfaces → false.
-        Assert.False(await _shop.RevokeDeviceAsync(token.AgentId));
+        // The auto-refresh also fails → the 401 surfaces as a typed API
+        // exception (the caller — LinkingService.UnlinkAsync/RelinkAsync —
+        // classifies it); a dead session is NEVER silently a revocation.
+        var ex = await Assert.ThrowsAsync<PrintShopApiException>(() =>
+            _shop.RevokeDeviceAsync(token.AgentId));
+        Assert.Equal(HttpStatusCode.Unauthorized, ex.StatusCode);
         // The server row was NOT deleted.
         Assert.Single(_server.Agents);
     }
@@ -202,11 +207,25 @@ public sealed class DeviceLinkHttpContractTests : IDisposable
     }
 
     [Fact]
-    public async Task GetAgentStatusAsync_throws_DeviceTokenRejected_for_an_unknown_token()
+    public async Task GetAgentStatusAsync_throws_DeviceTokenRejected_after_a_server_side_revocation()
     {
-        // Prime with a token the server has never issued.
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _print.PairWithDeviceTokenAsync("deadbeef".PadLeft(64, '0')));
+        await SignInAsync();
+        var token = await _shop.RegisterDeviceForLinkAsync(
+            "Front PC", machineId: "machine-me-003", platform: "windows", appVersion: "1.0.3");
+        await _print.PairWithDeviceTokenAsync(token.Token);
+
+        // The dashboard revokes the row while the app still holds a valid
+        // (validated) credential — the real "revoked while offline" path.
+        _server.MultiDeviceEntitled = true;
+        using (var http = new HttpClient())
+        {
+            var session = await _server.SignInAccountAsync(http);
+            using var req = new HttpRequestMessage(HttpMethod.Delete, $"{_server.BaseUrl}/api/v1/agents/{token.AgentId}");
+            req.Headers.Authorization = new("Bearer", session.AccessToken);
+            using var resp = await http.SendAsync(req);
+            Assert.True(resp.IsSuccessStatusCode);
+        }
+
         await Assert.ThrowsAsync<DeviceTokenRejectedException>(() => _print.GetAgentStatusAsync());
     }
 

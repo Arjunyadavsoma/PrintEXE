@@ -1,9 +1,27 @@
-namespace PrintShopCompanion.App.Services;
+namespace PrintShopCompanion.Infrastructure.Linking;
 
 using System.Security.Cryptography;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Infrastructure.Backend;
+
+/// <summary>
+/// The app version reported at registration (same value the App's
+/// <c>AppVersion.Short</c> surfaces: Directory.Build.props sets one Version
+/// for every project in the solution, so the Infrastructure assembly's
+/// version IS the app version). Kept in short "X.Y.Z" form for the wire.
+/// </summary>
+internal static class LinkingAppVersion
+{
+    public static string Short
+    {
+        get
+        {
+            var v = typeof(LinkingAppVersion).Assembly.GetName().Version;
+            return v is null ? "0.0.0" : $"{v.Major}.{v.Minor}.{v.Build}";
+        }
+    }
+}
 
 /// <summary>
 /// Outcome of a link / re-link attempt. The DeviceLinkViewModel maps each to
@@ -133,11 +151,11 @@ public sealed class LinkingService
                 token = await shopBackend.RegisterDeviceForLinkAsync(
                     deviceName.Trim(),
                     os: "win32",
-                    version: AppVersion.Short,
+                    version: LinkingAppVersion.Short,
                     printerName: null,
                     machineId: machineId,
                     platform: "windows",
-                    appVersion: AppVersion.Short,
+                    appVersion: LinkingAppVersion.Short,
                     ct: ct);
             }
             catch (PrintShopApiException ex) when (ex.ErrorCode == "DEVICE_ALREADY_LINKED")
@@ -217,7 +235,7 @@ public sealed class LinkingService
                     Presence = "offline",
                     LastSeenAt = null,
                     RegisteredAt = DateTimeOffset.UtcNow,
-                    AppVersion = AppVersion.Short,
+                    AppVersion = LinkingAppVersion.Short,
                     Os = "win32",
                 });
             }

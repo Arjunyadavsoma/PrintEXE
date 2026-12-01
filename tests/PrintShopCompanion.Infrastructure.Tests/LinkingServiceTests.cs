@@ -1,9 +1,9 @@
-namespace PrintShopCompanion.App.Tests;
+namespace PrintShopCompanion.Infrastructure.Tests;
 
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using PrintShopCompanion.App.Services;
+using PrintShopCompanion.Infrastructure.Linking;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
@@ -113,8 +113,15 @@ public sealed class LinkingServiceTests : IDisposable
         Assert.NotNull(bundle.Session);
         Assert.Equal(bundle.MachineId, body.MachineId);
 
-        // The DPAPI token file was written through the real persistence path.
-        Assert.True(File.Exists(Path.Combine(_root, "Security", "device.dat")));
+        // The DPAPI token file was written through the real persistence path
+        // (Windows-only assertion: on non-Windows hosts ProtectedData is
+        // unavailable and PersistDeviceTokenAsync deliberately skips the
+        // write as non-fatal — the DPAPI round-trip itself is covered by
+        // WindowsRuntimeSecurityTests on the Windows CI leg).
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(File.Exists(Path.Combine(_root, "Security", "device.dat")));
+        }
     }
 
     [Fact]
@@ -125,9 +132,12 @@ public sealed class LinkingServiceTests : IDisposable
         var id2 = await _linking.EnsureMachineIdAsync();
         Assert.Equal(id1, id2); // never regenerated once minted
 
-        // A pre-existing session + token survive the machineId merge.
+        // A pre-existing session + machineId survive the merge (the bundle
+        // SaveAsync path rewrites the whole record — EnsureMachineId must
+        // preserve what is already there).
         var existing = new StoredCredentials
         {
+            MachineId = id1,
             Session = new ShopSession
             {
                 AccessToken = "a", RefreshToken = "r", ExpiresIn = 900,
@@ -225,6 +235,9 @@ public sealed class LinkingServiceTests : IDisposable
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = deadUrl }),
             NullLogger<HttpShopBackend>.Instance);
+        // Authenticated in memory (no HTTP) so the register call genuinely
+        // attempts the wire and fails on transport, not on "not signed in".
+        deadShop.RestoreSession((await _bundle.LoadAsync())!.Session!);
         var deadLinking = new LinkingService(_bundle, () => deadShop, () => _print);
 
         var result = await deadLinking.LinkAsync("Front PC");
@@ -300,6 +313,7 @@ public sealed class LinkingServiceTests : IDisposable
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = "http://127.0.0.1:9" }),
             NullLogger<HttpShopBackend>.Instance);
+        deadShop.RestoreSession((await _bundle.LoadAsync())!.Session!);
         var deadLinking = new LinkingService(_bundle, () => deadShop, () => _print);
 
         Assert.False(await deadLinking.UnlinkAsync());
@@ -381,9 +395,9 @@ public sealed class LinkingServiceTests : IDisposable
         var agentId = link.Status!.AgentId;
         using (var http = new HttpClient())
         {
-            var access = await _server.SignInAccountAsync(http);
+            var session = await _server.SignInAccountAsync(http);
             using var req = new HttpRequestMessage(HttpMethod.Delete, $"{_server.BaseUrl}/api/v1/agents/{agentId}");
-            req.Headers.Authorization = new("Bearer", access);
+            req.Headers.Authorization = new("Bearer", session.AccessToken);
             using var resp = await http.SendAsync(req);
             Assert.True(resp.IsSuccessStatusCode);
         }
@@ -406,7 +420,7 @@ public sealed class LinkingServiceTests : IDisposable
         await Assert.ThrowsAsync<DeviceDisabledException>(() => _linking.RefreshStatusAsync());
     }
 
-    // ── Test infrastructure ──────────────────────────────────────────
+    // ── Test infrastructure ─────────────────────────────────────────
 
     private sealed class FakeCredentialStore : ICredentialStore
     {
@@ -423,14 +437,4 @@ public sealed class LinkingServiceTests : IDisposable
             return Task.CompletedTask;
         }
     }
-}
-
-/// <summary>Minimal IOptionsMonitor stub (the Infrastructure.Tests pattern).</summary>
-internal sealed class StubOptionsMonitor<T> : IOptionsMonitor<T>
-{
-    private readonly T _value;
-    public StubOptionsMonitor(T value) => _value = value;
-    public T CurrentValue => _value;
-    public IDisposable? OnChange(Action<T, string?> listener) => null;
-    public T Get(string? name) => _value;
 }

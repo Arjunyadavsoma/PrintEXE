@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using PrintShopCompanion.App.Native;
 using PrintShopCompanion.App.Services;
+using PrintShopCompanion.Infrastructure.Linking;
 using PrintShopCompanion.App.Tray;
 using PrintShopCompanion.App.ViewModels;
 using PrintShopCompanion.App.Views;
@@ -182,9 +183,9 @@ public partial class App : Application
                     // machine owner + the single-flight link/unlink/relink
                     // orchestrator. Replaces the implicit devicePaired/
                     // sessionRestored booleans; backs the Device Link page.
-                    services.AddSingleton<PrintShopCompanion.App.Services.DeviceLinkState>();
-                    services.AddSingleton<PrintShopCompanion.App.Services.LinkingService>(sp =>
-                        new PrintShopCompanion.App.Services.LinkingService(
+                    services.AddSingleton<PrintShopCompanion.Infrastructure.Linking.DeviceLinkState>();
+                    services.AddSingleton<PrintShopCompanion.Infrastructure.Linking.LinkingService>(sp =>
+                        new PrintShopCompanion.Infrastructure.Linking.LinkingService(
                             sp.GetRequiredService<PrintShopCompanion.Core.Contracts.ICredentialStore>(),
                             shopBackend: () => sp.GetService<IShopBackend>() as HttpShopBackend,
                             printBackend: () => sp.GetService<IPrintShopBackend>() as HttpPrintShopBackend));
@@ -361,7 +362,7 @@ public partial class App : Application
                     bool sessionRestored = false;
                     var printShopBackend = _host.Services.GetRequiredService<IPrintShopBackend>() as HttpPrintShopBackend;
                     var shopBackendForRestore = _host.Services.GetRequiredService<IShopBackend>() as HttpShopBackend;
-                    var linkState = _host.Services.GetRequiredService<PrintShopCompanion.App.Services.DeviceLinkState>();
+                    var linkState = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Linking.DeviceLinkState>();
 
                     // Path 1: device-token restore (the recommended v0.4.7+ flow).
                     if (hasSavedCredentials)
@@ -429,7 +430,7 @@ public partial class App : Application
                             // Rare race: heartbeat validated but /agents/me rejected.
                             // Treat as DeviceRejected — the user re-links from the
                             // Device Link page. Session + queue preserved.
-                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceRejected,
+                            linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceRejected,
                                 message: "This device was rejected by the server. Use Re-link to recover.");
                             navTarget = "DeviceLink";
                         }
@@ -439,13 +440,13 @@ public partial class App : Application
                             // paired (heartbeat proved it); enter Linked with a
                             // best-effort status. Cloud services will retry.
                             Log.Warning(ex, "Linked, but /agents/me status check failed (non-fatal)");
-                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.Linked,
+                            linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Linked,
                                 status: null, message: "Linked (status unavailable — reconnecting).");
                             navTarget = "Overview";
                         }
                         if (status is { IsEnabled: true })
                         {
-                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.Linked, status: status);
+                            linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Linked, status: status);
                             navTarget = "Overview";
                         }
                         else if (status is { IsEnabled: false })
@@ -454,7 +455,7 @@ public partial class App : Application
                             // withDeviceAuth guard allows heartbeat for disabled
                             // devices (presence update) but /agents/me reflects the
                             // disabled state. Surface it honestly.
-                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceDisabled,
+                            linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceDisabled,
                                 status: status, message: "This device was disabled by the shopkeeper. Ask them to re-enable it.");
                             navTarget = "DeviceLink";
                         }
@@ -469,7 +470,7 @@ public partial class App : Application
                         // which is correct: neither is a credential verdict.
                         if (printShopBackend is { LastRestoreWasAuthRejection: true })
                         {
-                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceRejected,
+                            linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceRejected,
                                 message: "This device was rejected by the server. Use Re-link to recover.");
                         }
                         else
@@ -477,7 +478,7 @@ public partial class App : Application
                             // No device token stored, OR a non-auth failure (network)
                             // while a token file exists. Both land on AuthenticatedUnlinked
                             // — the Device Link page offers Link (first time) or Retry.
-                            linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.AuthenticatedUnlinked,
+                            linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.AuthenticatedUnlinked,
                                 message: "This PC is not linked to a shop yet, or its link could not be verified. Use the Device Link page to link or retry.");
                         }
                         navTarget = "DeviceLink";
@@ -490,7 +491,7 @@ public partial class App : Application
                         string reason = hasSavedCredentials
                             ? "Couldn't sign in automatically — the saved session is no longer valid. Sign in again below."
                             : "Sign in with your print shop account to begin.";
-                        linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.SignedOut, message: reason);
+                        linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.SignedOut, message: reason);
                         Dispatcher.Invoke(() => restoreState.Fail(reason));
                         Log.Information("Auto sign-in failed — staying on Login");
                         return; // no credentials → do NOT start background services
@@ -511,7 +512,7 @@ public partial class App : Application
                     // authority); device-token cloud services start only when Linked.
                     await StartLocalPipelineAsync();
 
-                    if (linkState.State != PrintShopCompanion.App.Services.DeviceLinkPhase.Linked)
+                    if (linkState.State != PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Linked)
                     {
                         // Not Linked → do NOT start the device-token cloud connection
                         // (heartbeat/command-poll/Socket.IO). Starting it with a dead
@@ -948,8 +949,8 @@ public partial class App : Application
                 {
                     try
                     {
-                        var linkState = _host.Services.GetRequiredService<PrintShopCompanion.App.Services.DeviceLinkState>();
-                        linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceRejected,
+                        var linkState = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Linking.DeviceLinkState>();
+                        linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceRejected,
                             message: "This device was revoked by the shopkeeper. Use Re-link to recover.");
                         var nav = _host.Services.GetRequiredService<INavigationService>();
                         nav.NavigateTo("DeviceLink");
@@ -1335,8 +1336,8 @@ public partial class App : Application
                 {
                     try
                     {
-                        var linkState = _host?.Services.GetService<PrintShopCompanion.App.Services.DeviceLinkState>();
-                        linkState?.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceRejected,
+                        var linkState = _host?.Services.GetService<PrintShopCompanion.Infrastructure.Linking.DeviceLinkState>();
+                        linkState?.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceRejected,
                             message: "This device was rejected by the server. Use Re-link to recover.");
                         var nav = _host?.Services.GetService<INavigationService>();
                         nav?.NavigateTo("DeviceLink");
@@ -1380,8 +1381,8 @@ public partial class App : Application
                     // + admin recovery instructions without re-entering their
                     // password. The disabled-recovery watch will transition back
                     // to Linked + Overview when the admin re-enables the device.
-                    var linkState = _host?.Services.GetService<PrintShopCompanion.App.Services.DeviceLinkState>();
-                    linkState?.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.DeviceDisabled,
+                    var linkState = _host?.Services.GetService<PrintShopCompanion.Infrastructure.Linking.DeviceLinkState>();
+                    linkState?.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceDisabled,
                         message: "This device was disabled by the shopkeeper. Ask them to re-enable it from /shop/devices.");
                     var nav = _host?.Services.GetService<INavigationService>();
                     nav?.NavigateTo("DeviceLink");
@@ -1483,11 +1484,11 @@ public partial class App : Application
                     // connection. Best-effort status fetch (non-fatal on network).
                     try
                     {
-                        var linkState = _host.Services.GetRequiredService<PrintShopCompanion.App.Services.DeviceLinkState>();
+                        var linkState = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Linking.DeviceLinkState>();
                         PrintShopCompanion.Core.Models.DeviceLinkStatus? status = null;
                         try { status = await (_host.Services.GetRequiredService<IPrintShopBackend>() as HttpPrintShopBackend)?.GetAgentStatusAsync(); }
                         catch (Exception sEx) when (sEx is HttpRequestException or TaskCanceledException) { /* non-fatal */ }
-                        linkState.Transition(PrintShopCompanion.App.Services.DeviceLinkPhase.Linked, status: status, message: null);
+                        linkState.Transition(PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Linked, status: status, message: null);
                         Dispatcher.Invoke(() =>
                         {
                             try { _host.Services.GetRequiredService<INavigationService>().NavigateTo("Overview"); }

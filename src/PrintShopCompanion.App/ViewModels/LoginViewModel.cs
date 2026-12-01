@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.App.Services;
+using PrintShopCompanion.Infrastructure.Linking;
 using PrintShopCompanion.Infrastructure.Backend;
 
 /// <summary>

@@ -1,4 +1,4 @@
-namespace PrintShopCompanion.App.Services;
+namespace PrintShopCompanion.Infrastructure.Linking;
 
 /// <summary>
 /// Device linking (Phase 4/5): bounded reconnect backoff for the Device Link

@@ -4,6 +4,7 @@ using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PrintShopCompanion.App.Services;
+using PrintShopCompanion.Infrastructure.Linking;
 using PrintShopCompanion.Core.Contracts;
 
 /// <summary>
@@ -237,7 +238,7 @@ public partial class DeviceLinkViewModel : ObservableObject
                         message: "Could not reconnect after several attempts. Check your connection and try again.");
                     return;
                 }
-                var delay = PrintShopCompanion.App.Services.ReconnectBackoff.DelayFor(attempt);
+                var delay = PrintShopCompanion.Infrastructure.Linking.ReconnectBackoff.DelayFor(attempt);
                 await Task.Delay(delay);
             }
             catch (Exception ex)

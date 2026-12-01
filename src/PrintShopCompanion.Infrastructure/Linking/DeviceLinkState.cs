@@ -1,4 +1,4 @@
-namespace PrintShopCompanion.App.Services;
+namespace PrintShopCompanion.Infrastructure.Linking;
 
 using PrintShopCompanion.Core.Models;
 

@@ -1,6 +1,7 @@
-namespace PrintShopCompanion.App.Tests;
+namespace PrintShopCompanion.Infrastructure.Tests;
 
 using System.Net.Http;
+using PrintShopCompanion.Core.Models;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -282,13 +283,22 @@ public sealed class FakeLinkServer : IDisposable
     /// <summary>Toggle the multi_device entitlement (default OFF = one device).</summary>
     public bool MultiDeviceEntitled { get; set; }
 
-    /// <summary>Sign in over HTTP (what LoginViewModel does) and return the access token.</summary>
-    public async Task<string> SignInAccountAsync(HttpClient http)
+    /// <summary>Sign in over HTTP (what LoginViewModel does) and return the session.</summary>
+    public async Task<ShopSession> SignInAccountAsync(HttpClient http)
     {
-        using var resp = await http.PostAsJsonAsync("/api/v1/auth/login", new { email = TestEmail, password = TestPassword });
+        using var resp = await http.PostAsJsonAsync($"{BaseUrl}/api/v1/auth/login", new { email = TestEmail, password = TestPassword });
         resp.EnsureSuccessStatusCode();
         var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
-        return body.GetProperty("data").GetProperty("accessToken").GetString()!;
+        var d = body.GetProperty("data");
+        return new ShopSession
+        {
+            AccessToken = d.GetProperty("accessToken").GetString()!,
+            RefreshToken = d.GetProperty("refreshToken").GetString()!,
+            ExpiresIn = d.GetProperty("expiresIn").GetInt64(),
+            AccessExpiresAt = DateTimeOffset.UtcNow.AddSeconds(900),
+            IssuedAt = DateTimeOffset.UtcNow,
+            User = new ShopkeeperUser { Id = "user-1", Email = TestEmail, Role = "owner", ShopId = TestShopId },
+        };
     }
 
     /// <summary>Kill every issued account session (refresh tokens included) —

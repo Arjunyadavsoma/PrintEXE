@@ -6,6 +6,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Device-linking (Phase 6): FakeLinkServer runs a REAL ASP.NET Core
+         HTTP host implementing the production SaaS contract (same decision
+         as PrintShopCompanion.Integration.Tests: never a mocked HttpClient).
+         Framework-only reference — no packages, no production impact. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />

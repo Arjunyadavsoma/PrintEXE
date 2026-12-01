@@ -1,6 +1,6 @@
-namespace PrintShopCompanion.App.Tests;
+namespace PrintShopCompanion.Infrastructure.Tests;
 
-using PrintShopCompanion.App.Services;
+using PrintShopCompanion.Infrastructure.Linking;
 using PrintShopCompanion.Core.Models;
 using Xunit;
 
