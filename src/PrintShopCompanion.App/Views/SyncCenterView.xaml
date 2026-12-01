@@ -56,6 +56,11 @@
                                 <TextBlock Text="Last successful sync" Style="{StaticResource MutedText}"/>
                                 <TextBlock x:Name="LastSyncLabel" Text="{Binding LastSyncText}" FontSize="14"
                                            FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
+                                <!-- v1.0.2: last sync failure — shown only when set; never lets
+                                     stale data present as current without explanation. -->
+                                <TextBlock Text="{Binding LastSyncErrorText}" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="#D97706" Margin="0,6,0,0" MaxWidth="420" HorizontalAlignment="Left"
+                                           Visibility="{Binding HasSyncError, Converter={StaticResource BoolToVis}}"/>
                             </StackPanel>
                         </DockPanel>
                     </StackPanel>

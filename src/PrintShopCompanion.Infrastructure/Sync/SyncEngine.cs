@@ -124,6 +124,7 @@ public sealed class SyncEngine
         if (!_isOnline)
         {
             _logger.LogDebug("Offline — skipping sync");
+            _store.SetSyncError("offline");
             return;
         }
 
@@ -145,18 +146,41 @@ public sealed class SyncEngine
             try
             {
                 var snapshot = await _printBackend.GetShopSnapshotAsync(ct);
-                if (snapshot is not null)
-                {
-                    _store.ApplyShopSnapshot(snapshot.ShopName, snapshot.Analytics, snapshot.Orders,
-                        devices: null, authenticated: false);
-                    _lastSyncTime = DateTimeOffset.UtcNow;
-                    _store.SetSyncState(true, _lastSyncTime);
-                    SyncCompleted?.Invoke();
-                }
+                _store.ApplyShopSnapshot(snapshot.ShopName, snapshot.Analytics, snapshot.Orders,
+                    devices: null, authenticated: false);
+                _lastSyncTime = DateTimeOffset.UtcNow;
+                _store.SetSyncState(true, _lastSyncTime);
+                _store.SetSyncError(null);
+                _logger.LogInformation(
+                    "Device shop-snapshot synced: {OrderCount} order(s) applied",
+                    snapshot.Orders.Count);
+                SyncCompleted?.Invoke();
+            }
+            catch (DeviceTokenRejectedException)
+            {
+                // CONFIRMED 401: the backend no longer accepts this device
+                // token (device row deleted / pepper changed / rotation past
+                // its grace window). Preserve the last good orders and say
+                // WHY the data is stale — the old code silently did nothing,
+                // presenting stale data as current (production incident
+                // 2026-12-01). Never hammer the backend: the next tick
+                // retries, and the App's rejection circuit breaker will stop
+                // the device services and demand re-pairing.
+                _logger.LogWarning(
+                    "Device shop-snapshot rejected (device token not accepted by the backend) — preserving {OrderCount} last-known order(s); re-pair the device",
+                    _store.Orders.Count);
+                _store.SetSyncError("device-token-rejected");
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Device shop-snapshot pull failed (will retry next tick)");
+                // v1.0.2: was Debug-only — a failing snapshot was invisible in
+                // production logs. Warning with SANITIZED details (the
+                // exception message; tokens never appear in exception text —
+                // they travel in headers, which are never logged). Existing
+                // orders are preserved; the last-sync error surfaces in the UI.
+                _logger.LogWarning(ex,
+                    "Device shop-snapshot pull failed (will retry next tick; last-known data preserved)");
+                _store.SetSyncError("snapshot-failed");
             }
             return;
         }
@@ -222,9 +246,14 @@ public sealed class SyncEngine
         // one 15s tick refreshes every open page — the app shows the same
         // numbers the shopkeeper webpage does. Each section is independent;
         // a failure in one section must not clear the others.
+        // v1.0.2: a FAILED section now passes null ("don't touch what we
+        // have") instead of an empty list ("authoritatively nothing") —
+        // the empty-vs-null distinction is what lets ApplyShopSnapshot clear
+        // stale orders on a genuine empty result while preserving them on a
+        // transient failure.
         string? shopName = null;
         ShopAnalytics? analytics = null;
-        IReadOnlyList<OrderRecord> orders = Array.Empty<OrderRecord>();
+        IReadOnlyList<OrderRecord>? orders = null;
         IReadOnlyList<DeviceRegistration>? devices = null;
 
         try { shopName = (await _backend.GetShopAsync(ct)).Name; } catch (Exception ex) { _logger.LogDebug(ex, "Shop pull failed"); }
@@ -233,6 +262,12 @@ public sealed class SyncEngine
         try { devices = await _backend.ListDevicesAsync(ct); } catch (Exception ex) { _logger.LogDebug(ex, "Devices pull failed"); }
 
         _store.ApplyShopSnapshot(shopName, analytics, orders, devices, authenticated: _backend.IsAuthenticated);
+        _lastSyncTime = DateTimeOffset.UtcNow;
+        _store.SetSyncState(true, _lastSyncTime);
+        // A partial failure (some section null) keeps the previous data —
+        // surface it honestly rather than claiming a clean sync.
+        var partialFailure = shopName is null || orders is null || analytics is null || devices is null;
+        _store.SetSyncError(partialFailure ? "snapshot-failed" : null);
     }
 }
 

@@ -39,6 +39,10 @@ public partial class SyncCenterViewModel : ObservableObject
         {
             if (e.PropertyName == nameof(Core.Services.ShopDataStore.RealtimeConnected))
                 UpdateConnectionStatus(_sync.IsOnline);
+            // v1.0.2: surface the last sync failure (never present stale data
+            // as current) — text + a Coral accent row under "Last successful sync".
+            if (e.PropertyName == nameof(Core.Services.ShopDataStore.LastSyncErrorText))
+                LastSyncErrorText = _store.LastSyncErrorText;
         };
     }
 
@@ -50,6 +54,10 @@ public partial class SyncCenterViewModel : ObservableObject
     [ObservableProperty] private Brush _connectionPillForeground = Brushes.White;
     [ObservableProperty] private Brush _connectionDotBrush = Brushes.Gray;
     [ObservableProperty] private string _lastSyncText = "Never";
+    [ObservableProperty] private string _lastSyncErrorText = string.Empty;
+    /// <summary>True when the last sync failed — drives the error row's visibility.</summary>
+    public bool HasSyncError => !string.IsNullOrWhiteSpace(LastSyncErrorText);
+    partial void OnLastSyncErrorTextChanged(string value) => OnPropertyChanged(nameof(HasSyncError));
     [ObservableProperty] private string _pendingCountText = "0";
     [ObservableProperty] private string _failedCountText = "0";
     [ObservableProperty] private string _deviceId = "—";
@@ -65,6 +73,7 @@ public partial class SyncCenterViewModel : ObservableObject
     {
         UpdateConnectionStatus(_sync.IsOnline);
         UpdateLastSyncTime(_sync.LastSyncTime);
+        LastSyncErrorText = _store.LastSyncErrorText; // v1.0.2: initial error state
         await RefreshPendingOpsAsync();
         await RefreshDeviceIdAsync();
     }

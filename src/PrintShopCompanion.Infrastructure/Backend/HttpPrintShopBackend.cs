@@ -487,10 +487,14 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     /// reuses the exact wire shapes of <c>shops/me</c> + <c>shops/me/orders</c>
     /// + <c>shops/me/analytics</c>, so the mapping is shared with
     /// <see cref="HttpShopBackend.MapOrder"/> / <see cref="HttpShopBackend.MapAnalytics"/>.
-    /// <para>Returns null when the device token is rejected (revoked device) —
-    /// the caller then treats the device as unauthenticated.</para>
+    /// <para>v1.0.2 contract (was: returned null on 401): throws
+    /// <see cref="DeviceTokenRejectedException"/> when the backend rejects the
+    /// device token (revoked/rotated away/unpaired) and
+    /// <see cref="InvalidOperationException"/> for an unusable response — the
+    /// SyncEngine maps the two to distinct user-visible sync-error categories
+    /// (device-token-rejected vs snapshot-failed) instead of guessing.</para>
     /// </summary>
-    public async Task<ShopSnapshot?> GetShopSnapshotAsync(CancellationToken ct = default)
+    public async Task<ShopSnapshot> GetShopSnapshotAsync(CancellationToken ct = default)
     {
         EnsureAuthenticated();
         var url = ApiUrl("companion/shop-snapshot");
@@ -501,7 +505,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
         {
             _logger.LogWarning("Shop snapshot: device token rejected (revoked or rotated away)");
-            return null;
+            throw new DeviceTokenRejectedException("Device token rejected by backend (shop snapshot)");
         }
         resp.EnsureSuccessStatusCode();
 
@@ -510,7 +514,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         if (d?.Shop is null)
         {
             _logger.LogWarning("Shop snapshot: no shop in response");
-            return null;
+            throw new InvalidOperationException("Shop snapshot response had no shop");
         }
         return new ShopSnapshot
         {

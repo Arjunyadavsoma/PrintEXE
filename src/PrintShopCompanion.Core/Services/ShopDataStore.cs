@@ -35,10 +35,14 @@ public sealed class ShopDataStore : INotifyPropertyChanged
     private bool _realtimeConnected;             // Socket.IO authenticated
     private DateTimeOffset _lastSync = DateTimeOffset.MinValue;
     private string _syncPhase = "Starting";      // Starting | Live | Offline
+    private string? _lastSyncError;              // v1.0.2: category of the last sync failure
 
     public bool Online => _online;
     public bool RealtimeConnected => _realtimeConnected;
     public DateTimeOffset LastSync => _lastSync;
+
+    /// <summary>Category of the last sync failure, or null after a success.</summary>
+    public string? LastSyncError => _lastSyncError;
 
     /// <summary>Short live-status line for headers: "● Live" vs "● Offline".</summary>
     public string LiveStatusText => _online ? "Live" : "Offline";
@@ -53,6 +57,23 @@ public sealed class ShopDataStore : INotifyPropertyChanged
     public string LastSyncText => _lastSync == DateTimeOffset.MinValue
         ? "Never"
         : Core.Presentation.RelativeTime.From(_lastSync);
+
+    /// <summary>
+    /// v1.0.2 (production incident 2026-12-01): human-readable text for the
+    /// LAST SYNC FAILURE, or empty when the last sync succeeded. Sync Engine
+    /// sets the category; the UI (Sync Center, Overview tooltip) shows this so
+    /// stale data is never silently presented as current. Categories:
+    /// offline | device-token-rejected | snapshot-failed | session-expired.
+    /// </summary>
+    public string LastSyncErrorText => _lastSyncError switch
+    {
+        null => string.Empty,
+        "offline" => "Not synced — the server is unreachable.",
+        "device-token-rejected" => "Not synced — this device is not paired. Pair it from the web dashboard's Printer Setup page.",
+        "session-expired" => "Not synced — the shopkeeper session expired. Sign in again.",
+        "snapshot-failed" => "Not synced — the last shop snapshot failed. Showing the last successfully synced data.",
+        _ => $"Not synced — {_lastSyncError}.",
+    };
 
     // ── Shop identity ──
 
@@ -120,7 +141,7 @@ public sealed class ShopDataStore : INotifyPropertyChanged
     public void ApplyShopSnapshot(
         string? shopName,
         ShopAnalytics? analytics,
-        IReadOnlyList<OrderRecord> orders,
+        IReadOnlyList<OrderRecord>? orders,
         IReadOnlyList<DeviceRegistration>? devices = null,
         bool authenticated = true)
     {
@@ -129,9 +150,31 @@ public sealed class ShopDataStore : INotifyPropertyChanged
             Authenticated = authenticated;
             if (!string.IsNullOrWhiteSpace(shopName)) ShopName = shopName;
             if (analytics is not null) Analytics = analytics;
-            if (orders is not null && orders.Count > 0) Orders = orders;
+            // v1.0.2 (production incident 2026-12-01): an AUTHORITATIVE empty
+            // order list now CLEARS stale orders (the shop genuinely has no
+            // orders — keeping the old ones lied to the shopkeeper). null
+            // means "this section failed — preserve what we have" (callers
+            // pass null on failure). The old `Count > 0` guard made an empty
+            // snapshot a silent no-op, so deleted/cancelled orders lingered
+            // forever on the companion.
+            if (orders is not null) Orders = orders;
             if (devices is not null) Devices = devices;
             OnPropertyChanged(nameof(ShopNameInitial));
+        });
+    }
+
+    /// <summary>
+    /// v1.0.2: set the last-sync-failure category (null after a successful
+    /// sync). Binds to <see cref="LastSyncErrorText"/> for the UI.
+    /// </summary>
+    public void SetSyncError(string? category)
+    {
+        _marshalToUi(() =>
+        {
+            if (_lastSyncError == category) return;
+            _lastSyncError = category;
+            OnPropertyChanged(nameof(LastSyncError));
+            OnPropertyChanged(nameof(LastSyncErrorText));
         });
     }
 

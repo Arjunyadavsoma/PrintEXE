@@ -72,7 +72,10 @@ public interface IPrintShopBackend
     /// reads its own shop's queue through its device token (Universal Print
     /// model). Returns null when the token is rejected (revoked device).
     /// </summary>
-    Task<ShopSnapshot?> GetShopSnapshotAsync(CancellationToken cancellationToken = default);
+    /// <summary>v1.0.2: throws DeviceTokenRejectedException when the device
+    /// token is rejected (the device is unpaired/revoked) and
+    /// InvalidOperationException on an unusable response — never returns null.</summary>
+    Task<ShopSnapshot> GetShopSnapshotAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// v1 contract §6 — fetch pending remote commands for this device.

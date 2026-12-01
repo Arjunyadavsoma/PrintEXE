@@ -45,7 +45,7 @@ public class SyncChainRecoveryTests
         public int JobFetchCount;
         public bool Authenticated = true;
 
-        public Task<ShopSnapshot?> GetShopSnapshotAsync(CancellationToken cancellationToken = default) => Task.FromResult<ShopSnapshot?>(null);
+        public Task<ShopSnapshot> GetShopSnapshotAsync(CancellationToken cancellationToken = default) => throw new PrintShopCompanion.Core.Contracts.DeviceTokenRejectedException("no device in fake");
         public bool IsAuthenticated => Authenticated;
         public ShopInfo? CurrentShop => new()
         {
