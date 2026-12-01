@@ -63,6 +63,58 @@ public class PInvokeExportNameTests
         Assert.True(offenders.Count == 0, "Invented entry point still referenced: " + string.Join(", ", offenders));
     }
 
+    // ── v1.0.2 regression gate (production 2026-12-01:
+    // EntryPointNotFoundException 'WinspoolClosePrinter') ──────────────────
+    // The v0.7.18 gate above only validated the *ChangeNotification* family,
+    // so the equally-invented 'WinspoolClosePrinter' name slipped through and
+    // threw on every watcher shutdown in production. This gate validates
+    // EVERY winspool.drv import in the assembly against the COMPLETE list of
+    // real exports this app uses — a name that is not a documented winspool
+    // export fails the build on every OS/TFM (reflection-based; the import
+    // never has to execute to be caught).
+
+    /// <summary>
+    /// Real winspool.drv exports used by this assembly (per Microsoft Learn:
+    /// spooler functions — winspool.drv / print spooler API). Undecorated
+    /// names only; the string-less APIs have no A/W variants, and for the
+    /// string-taking ones we deliberately import the undecorated names.
+    /// </summary>
+    private static readonly HashSet<string> RealWinspoolExports =
+    [
+        "OpenPrinter",
+        "ClosePrinter",
+        "FindFirstPrinterChangeNotification",
+        "FindNextPrinterChangeNotification",
+        "FindClosePrinterChangeNotification",
+    ];
+
+    [Fact]
+    public void Every_winspool_import_resolves_to_a_real_documented_export()
+    {
+        var offenders = AllDllImports()
+            .Where(x => x.Attr.Value.Equals("winspool.drv", StringComparison.OrdinalIgnoreCase))
+            .Where(x => !RealWinspoolExports.Contains(ResolvedEntryPoint(x.Method, x.Attr)))
+            .Select(x => $"{x.Method} -> '{ResolvedEntryPoint(x.Method, x.Attr)}'")
+            .ToList();
+        Assert.True(offenders.Count == 0,
+            "winspool.drv imports must resolve to real documented exports (the production " +
+            "EntryPointNotFoundException class). Offenders: " + string.Join(", ", offenders));
+    }
+
+    [Fact]
+    public void The_server_handle_release_import_maps_to_ClosePrinter()
+    {
+        // The exact production crash: a method NAMED WinspoolClosePrinter must
+        // carry EntryPoint = "ClosePrinter" (no such export exists undecorated).
+        var offenders = AllDllImports()
+            .Where(x => x.Method.EndsWith("WinspoolClosePrinter", StringComparison.Ordinal))
+            .Where(x => !string.Equals(ResolvedEntryPoint(x.Method, x.Attr), "ClosePrinter", StringComparison.Ordinal))
+            .Select(x => $"{x.Method} -> '{ResolvedEntryPoint(x.Method, x.Attr)}'")
+            .ToList();
+        Assert.True(offenders.Count == 0,
+            "WinspoolClosePrinter must declare EntryPoint = 'ClosePrinter'. Offenders: " + string.Join(", ", offenders));
+    }
+
     [Fact]
     public void SpoolerChangeWatcher_start_does_not_throw_off_windows()
     {

@@ -234,7 +234,17 @@ public class SpoolerChangeWatcher : IDisposable
     [DllImport("winspool.drv", SetLastError = true, CharSet = CharSet.Ansi)]
     private static extern bool OpenPrinter(string? pPrinterName, out IntPtr hPrinter, IntPtr pDefault);
 
-    [DllImport("winspool.drv", SetLastError = true)]
+    // v1.0.2 fix (production log 2026-12-01, EntryPointNotFoundException:
+    // WinspoolClosePrinter): winspool.drv exports ClosePrinter — there is NO
+    // 'WinspoolClosePrinter' export, and without an explicit EntryPoint the
+    // CLR searches for the METHOD name as the export. The v0.7.18 pass fixed
+    // exactly this class of bug for the Find*PrinterChangeNotification trio
+    // but missed this one, so every watcher shutdown threw
+    // EntryPointNotFoundException and the watcher disabled itself (SafeRunLoop
+    // caught it — the app survived, but change notifications never worked).
+    // Regression gates: PInvokeExportNameTests now validates EVERY
+    // winspool.drv import against the real export list.
+    [DllImport("winspool.drv", SetLastError = true, EntryPoint = "ClosePrinter")]
     private static extern bool WinspoolClosePrinter(IntPtr hPrinter);
 
     [DllImport("winspool.drv", SetLastError = true, EntryPoint = "FindFirstPrinterChangeNotification")]
