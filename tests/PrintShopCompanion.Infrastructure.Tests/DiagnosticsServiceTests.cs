@@ -71,6 +71,7 @@ public sealed class DiagnosticsServiceTests
             NullLogger<HttpPrintShopBackend>.Instance,
             new LocalStorageLayout(
                 Options.Create(HermeticStorageOptions(root)),
+                legacyRootOverride: Path.Combine(root, "legacy"), // legacy path hermetic too — CredentialsStored checks it
                 rootOverride: root)); // v0.7.1: named arg — was misused as legacyRootOverride
         return new DiagnosticsService(
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = baseUrl }),
@@ -78,6 +79,7 @@ public sealed class DiagnosticsServiceTests
             queue,
             new LocalStorageLayout(
                 Options.Create(HermeticStorageOptions(root)),
+                legacyRootOverride: Path.Combine(root, "legacy"),
                 rootOverride: root), // v0.7.1: named arg — was misused as legacyRootOverride
             NullLogger<DiagnosticsService>.Instance,
             queueStats: queue);

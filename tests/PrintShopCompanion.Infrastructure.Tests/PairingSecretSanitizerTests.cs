@@ -91,7 +91,23 @@ public class PairingSecretSanitizerTests
         var monitor = new FakeBackendOptionsMonitor(opts);
         var logger = Microsoft.Extensions.Logging.Abstractions
             .NullLogger<HttpPrintShopBackend>.Instance;
-        return (new HttpPrintShopBackend(http, monitor, logger, layout: null), handler);
+        // HERMETIC layout (Windows CI run 320 fix): PairWithDeviceTokenAsync
+        // with a 200-OK stub SUCCEEDS and calls PersistDeviceTokenAsync — with
+        // layout:null that wrote the REAL %AppData%\PrintShop\Companion\
+        // device.dat on the Windows runner (the old comment assumed a
+        // non-Windows host where DPAPI fails). Pin the token path AND the
+        // legacy root into a per-test temp dir so nothing real is touched.
+        var root = Path.Combine(Path.GetTempPath(), "psh-sanitizer-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var layout = new PrintShopCompanion.Infrastructure.Storage.LocalStorageLayout(
+            Microsoft.Extensions.Options.Options.Create(
+                new PrintShopCompanion.Core.Options.StorageOptions
+                {
+                    DeviceTokenPath = Path.Combine(root, "Security", "device.dat"),
+                }),
+            legacyRootOverride: Path.Combine(root, "legacy"),
+            rootOverride: root);
+        return (new HttpPrintShopBackend(http, monitor, logger, layout), handler);
     }
 
     private sealed class FakeBackendOptionsMonitor(

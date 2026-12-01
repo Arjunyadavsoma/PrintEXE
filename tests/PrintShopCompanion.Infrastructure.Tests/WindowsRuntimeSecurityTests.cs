@@ -33,12 +33,14 @@ public sealed class WindowsRuntimeSecurityTests
     /// <summary>
     /// Fully hermetic layout: rootOverride (named — the second positional
     /// parameter is legacyRootOverride, the v0.7.1 footgun) AND DeviceTokenPath
-    /// explicitly pinned into the temp root. Without the pin,
+    /// explicitly pinned into the temp root AND the legacy root isolated too
+    /// (migration reads/writes stay inside the test dir). Without the pins,
     /// LocalStorageLayout defaults the token path to the v1 CONTRACT path
-    /// (%AppData%/PrintEXE/device-token.dat) — machine-global — so the DPAPI
+    /// (%AppData%/PrintEXE/device-token.dat) and the legacy path to the REAL
+    /// %AppData%/PrintShop/Companion/ — machine-global — so the DPAPI
     /// round-trip tests below wrote the REAL runner profile (polluting every
     /// concurrently-running test that checks credential presence; Windows CI
-    /// run 319 caught exactly that race).
+    /// runs 319/320 caught exactly that race).
     /// </summary>
     private static LocalStorageLayout NewLayout(string root) =>
         new(
@@ -46,6 +48,7 @@ public sealed class WindowsRuntimeSecurityTests
             {
                 DeviceTokenPath = Path.Combine(root, "Security", "device.dat"),
             }),
+            legacyRootOverride: Path.Combine(root, "legacy"),
             rootOverride: root);
 
     private static HttpPrintShopBackend NewBackend(HttpClient http, LocalStorageLayout layout, PrinterOptions? printer = null) =>
