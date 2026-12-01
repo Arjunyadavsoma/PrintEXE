@@ -300,12 +300,56 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
 
     public async Task<DeviceToken> RegisterDeviceAsync(string name, string? os = null, string? version = null, string? printerName = null, CancellationToken ct = default)
     {
-        var resp = await SendAuthedAsync(HttpMethod.Post, "agents/register", ct, new { name, os, version, printerName });
+        // Device-linking Phase 3: the no-arg overload delegates to the
+        // machineId-aware overload (legacy callers keep working — null
+        // machineId makes the server skip dedupe).
+        return await RegisterDeviceForLinkAsync(name, os, version, printerName, machineId: null, platform: null, appVersion: version, ct: ct);
+    }
+
+    /// <summary>
+    /// Device linking (Phase 3): account-authed device registration behind
+    /// PrintEXE's explicit "Link this device" action. Sends the stable
+    /// <paramref name="machineId"/> (a client-generated GUID, DPAPI-persisted)
+    /// so the server can answer 409 DEVICE_ALREADY_LINKED for a re-link
+    /// attempt instead of minting a duplicate row. The shop is resolved
+    /// SERVER-SIDE from the account session — no client-supplied shop
+    /// identity is trusted. The device token is returned ONCE over TLS and
+    /// pipes straight to DPAPI; it is never displayed or copy-pasted.
+    /// <para>Distinct name from <see cref="RegisterDeviceAsync(string, string?, string?, string?, CancellationToken)"/>
+    /// to avoid C# overload ambiguity (both would be applicable when the extra
+    /// args default). The legacy 4-arg overload delegates here with a null
+    /// machineId (server skips dedupe).</para>
+    /// </summary>
+    /// <param name="machineId">Stable client GUID (non-secret dedupe hint). Null = skip dedupe.</param>
+    /// <param name="platform">e.g. "windows". Optional.</param>
+    /// <param name="appVersion">App version reported to the dashboard. Optional (defaults to <paramref name="version"/> when omitted).</param>
+    public async Task<DeviceToken> RegisterDeviceForLinkAsync(
+        string name,
+        string? os = null,
+        string? version = null,
+        string? printerName = null,
+        string? machineId = null,
+        string? platform = null,
+        string? appVersion = null,
+        CancellationToken ct = default)
+    {
+        var resp = await SendAuthedAsync(HttpMethod.Post, "agents/register", ct, new
+        {
+            name,
+            os,
+            version,
+            printerName,
+            kind = "PC",
+            platform = platform ?? "windows",
+            appVersion = appVersion ?? version,
+            machineId,
+        });
         var dto = await ReadEnvelopeAsync<RegisterAgentResponseDto>(resp, ct);
         return new DeviceToken
         {
             AgentId = dto.AgentId,
             ShopId  = dto.ShopId,
+            ShopName = dto.ShopName,
             Token   = dto.DeviceToken,
             IssuedAt = DateTimeOffset.UtcNow
         };
@@ -342,6 +386,46 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
         // ever flip the enabled flag (rename stays a dashboard action).
         var resp = await SendAuthedAsync(HttpMethod.Patch, $"shops/me/devices/{Uri.EscapeDataString(deviceId)}", ct, new { isEnabled });
         await ReadEnvelopeAsync<System.Text.Json.JsonElement>(resp, ct);
+    }
+
+    /// <summary>
+    /// Device linking (Phase 3): DELETE /api/v1/agents/{agentId} — revoke
+    /// (unlink) this device from the shop. Account-authed (owner authority).
+    /// The server requeues queued jobs, deletes the agent row (token hash
+    /// gone = revoked), emits a Socket.IO <c>device:revoked</c> event, and
+    /// audit-logs the revocation. PrintEXE clears the LOCAL device credential
+    /// ONLY after this returns true (or via the documented safe-recovery path
+    /// when the server is unreachable and revocation is provably queued).
+    /// Never throws on network failure — returns false so the caller can
+    /// surface "unlink failed; the server may be unreachable; try again".
+    /// </summary>
+    public async Task<bool> RevokeDeviceAsync(string agentId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(agentId))
+            throw new ArgumentException("Agent id cannot be empty", nameof(agentId));
+        try
+        {
+            var resp = await SendAuthedAsync(HttpMethod.Delete, $"agents/{Uri.EscapeDataString(agentId)}", ct);
+            // 200/204 = revoked. 404 = already gone (treat as success — the
+            // end state the caller wants is "no server-side row", which holds).
+            if (resp.IsSuccessStatusCode || (int)resp.StatusCode == 404)
+            {
+                resp.Dispose();
+                return true;
+            }
+            // 403/401 = not owner / dead session — caller surfaces as auth error.
+            await ReadEnvelopeAsync<System.Text.Json.JsonElement>(resp, ct);
+            return false;
+        }
+        catch (HttpRequestException)
+        {
+            // Network/TLS/DNS — NEVER a revocation verdict. Caller retries.
+            return false;
+        }
+        catch (TaskCanceledException)
+        {
+            return false;
+        }
     }
 
     public Task SignOutAsync(CancellationToken ct = default)

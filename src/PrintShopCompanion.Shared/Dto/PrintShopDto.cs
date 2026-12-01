@@ -310,6 +310,56 @@ public sealed class RegisterAgentResponseDto
     public string? Warning { get; init; }
 }
 
+/// <summary>
+/// Wire DTO for the data field of GET /api/v1/agents/me (device-linking Phase 2/3).
+/// The current-device status: non-secret only. The device token (Bearer) is
+/// the auth; the response never echoes token material, hashes, or pepper.
+/// </summary>
+public sealed class AgentStatusDto
+{
+    [JsonPropertyName("agentId")]
+    public required string AgentId { get; init; }
+
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("kind")]
+    public string? Kind { get; init; }
+
+    [JsonPropertyName("machineId")]
+    public string? MachineId { get; init; }
+
+    [JsonPropertyName("shopId")]
+    public required string ShopId { get; init; }
+
+    [JsonPropertyName("shopName")]
+    public string? ShopName { get; init; }
+
+    [JsonPropertyName("isEnabled")]
+    public bool IsEnabled { get; init; }
+
+    [JsonPropertyName("presence")]
+    public string? Presence { get; init; }
+
+    [JsonPropertyName("lastSeenAt")]
+    public DateTimeOffset? LastSeenAt { get; init; }
+
+    [JsonPropertyName("registeredAt")]
+    public DateTimeOffset? RegisteredAt { get; init; }
+
+    [JsonPropertyName("appVersion")]
+    public string? AppVersion { get; init; }
+
+    [JsonPropertyName("os")]
+    public string? Os { get; init; }
+
+    [JsonPropertyName("platform")]
+    public string? Platform { get; init; }
+
+    [JsonPropertyName("serverTime")]
+    public string? ServerTime { get; init; }
+}
+
 public sealed class AgentDto
 {
     [JsonPropertyName("id")]

@@ -4,26 +4,31 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.App.Services;
+using PrintShopCompanion.Infrastructure.Linking;
 using PrintShopCompanion.Infrastructure.Backend;
 
 /// <summary>
-/// Login view model. Supports THREE authentication paths (Phase 3 brief §4):
-/// <para><b>1. Pairing-ticket pairing (RECOMMENDED, v1 contract §2):</b> the
-/// shopkeeper goes to the web dashboard → Shop → Devices → Add Computer. The
-/// website calls <c>POST /api/v1/companion/pairing/begin</c> and shows a
-/// 64-hex-char pairing ticket + a deep link + a QR code (5-min TTL). The
-/// shopkeeper pastes the ticket here (or opens the deep link, which is
-/// handled by <c>Startup.UriActivation</c>). PrintEXE calls
-/// <c>POST /api/v1/companion/pair</c> and gets the device token + shop
-/// identity. This is the v1-contract flow — <see cref="PairWithTicketAsync"/>.</para>
-/// <para><b>2. Paste-token pairing (legacy fallback):</b> the shopkeeper copies
-/// a device token from the web dashboard and pastes it here —
-/// <see cref="PairWithTokenAsync"/>. Kept for shops that haven't adopted the
-/// pairing-ticket UI yet.</para>
-/// <para><b>3. Direct email + password (legacy shopkeeper login):</b> used
-/// when the companion connects to the shopkeeper REST API directly —
-/// <see cref="SignInAsync"/>. NOT recommended for PrintEXE; kept for backward
-/// compatibility.</para>
+/// Login view model. The PRIMARY journey is email + password (the same
+/// account used on the Printelyx web dashboard) — see <see cref="SignInAsync"/>.
+/// After sign-in the user lands on the Device Link page to explicitly link
+/// this PC to their shop (no pairing-code copy-paste in the normal flow).
+///
+/// <para><b>1. Email + password (PRIMARY, device-linking program):</b>
+/// <see cref="SignInAsync"/> authenticates against <c>POST /api/v1/auth/login</c>,
+/// persists the session (DPAPI, merge — device token preserved), and navigates
+/// to Overview. The Device Link page (States A–E) is where the shopkeeper
+/// then clicks "Link this device" — <c>POST /api/v1/agents/register</c> with
+/// the account JWT + a stable machineId, the token returned once over TLS
+/// straight to DPAPI, validated via <c>GET /api/v1/agents/me</c>.</para>
+///
+/// <para><b>2. Pairing-ticket pairing (RECOVERY PATH):</b> the shopkeeper
+/// generates a 64-hex ticket on the web dashboard and pastes it here, or opens
+/// the <c>printshop://pair?ticket=…</c> deep link — <see cref="PairWithTicketAsync"/>.
+/// Kept for backward compatibility / migration / recovery; demoted from the
+/// default journey by the device-linking program.</para>
+///
+/// <para><b>3. Paste-token pairing (LEGACY fallback):</b> <see cref="PairWithTokenAsync"/>.
+/// Kept for shops that haven't adopted the pairing-ticket UI yet.</para>
 /// </summary>
 public partial class LoginViewModel : ObservableObject
 {
@@ -277,7 +282,14 @@ public partial class LoginViewModel : ObservableObject
             // (session-only sign-in may be unpaired; the device-token cloud
             // connection stays stopped until pairing, same as the startup task).
             if (App.Current is App app) { await app.StartLocalPipelineAsync(); }
-            _nav.NavigateTo("Overview");
+            // Device linking (Phase 3): land on the Device Link page when this
+            // PC is not yet linked (State A — AuthenticatedUnlinked); the
+            // shopkeeper clicks "Link this device" to register. If a device
+            // token is already present (re-login on a linked PC), go straight
+            // to Overview — the startup restore / DeviceLinkState will confirm
+            // the link on the next heartbeat. No token is ever shown.
+            var hasDeviceToken = existing?.DeviceToken is { Token: { Length: > 0 } };
+            _nav.NavigateTo(hasDeviceToken ? "Overview" : "DeviceLink");
         }
         catch (PrintShopApiException ex)
         {
