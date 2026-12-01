@@ -157,6 +157,7 @@ public partial class MainWindow : Window
             "Printers" => _services.GetRequiredService<PrintersView>(),
             "SyncCenter" => _services.GetRequiredService<SyncCenterView>(),
             "Diagnostics" => _services.GetRequiredService<DiagnosticsView>(),
+            "DeviceLink" => _services.GetRequiredService<DeviceLinkView>(),
             "Settings" => _services.GetRequiredService<SettingsView>(),
             _ => _services.GetRequiredService<OverviewView>()
         };

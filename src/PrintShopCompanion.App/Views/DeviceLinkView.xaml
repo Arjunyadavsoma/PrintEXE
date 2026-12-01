@@ -1,0 +1,106 @@
+<UserControl
+    x:Class="PrintShopCompanion.App.Views.DeviceLinkView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    FontFamily="{StaticResource AppFontFamily}">
+
+    <ScrollViewer Background="{DynamicResource BackgroundBrush}" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24,20,24,24" MaxWidth="560" HorizontalAlignment="Left">
+
+            <TextBlock Text="Device Link" Style="{StaticResource PageTitleText}" Margin="0,0,0,4"/>
+            <TextBlock Text="Link this PC to your shop so it can receive print jobs automatically."
+                        Style="{StaticResource PageSubtitleText}" Margin="0,0,0,20" TextWrapping="Wrap"/>
+
+            <!-- Status line (always visible) -->
+            <Border Background="{DynamicResource BorderSoftBrush}" CornerRadius="6" Padding="14,10" Margin="0,0,0,16">
+                <TextBlock Text="{Binding StatusLine}" Foreground="{DynamicResource TextPrimaryBrush}"
+                            FontSize="12.5" TextWrapping="Wrap"/>
+            </Border>
+
+            <!-- ── State A — Account signed in, device not linked ── -->
+            <StackPanel Visibility="{Binding IsStateAUnlinked, Converter={StaticResource BoolToVis}}" Margin="0,0,0,16">
+                <TextBlock Text="Signed in as" Style="{StaticResource BodyText}" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,2"/>
+                <TextBlock Text="{Binding AccountEmail}" FontWeight="Medium" FontSize="13" Margin="0,0,0,14"/>
+
+                <TextBlock Text="Device name" Style="{StaticResource BodyText}" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,2"/>
+                <TextBox Text="{Binding DeviceName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,14" Padding="8,6"/>
+
+                <Button Content="Link this device" Command="{Binding LinkCommand}" Padding="16,8" FontWeight="Medium"
+                            Background="{DynamicResource BrandDarkBrush}" Foreground="White" BorderThickness="0"/>
+                <TextBlock Text="Linking registers this PC with your shop and stores a device credential securely (DPAPI). You won't need to copy any codes."
+                            Style="{StaticResource BodyText}" Foreground="{DynamicResource TextMutedBrush}"
+                            Margin="0,12,0,0" TextWrapping="Wrap" MaxWidth="520"/>
+            </StackPanel>
+
+            <!-- ── State B — Linking ── -->
+            <StackPanel Visibility="{Binding IsStateBLinking, Converter={StaticResource BoolToVis}}" Margin="0,0,0,16">
+                <ProgressBar IsIndeterminate="True" Height="4" Margin="0,0,0,10"/>
+                <TextBlock Text="{Binding StatusLine}" Style="{StaticResource BodyText}" Foreground="{DynamicResource TextMutedBrush}"/>
+            </StackPanel>
+
+            <!-- ── State C — Linked ── -->
+            <StackPanel Visibility="{Binding IsStateCLinked, Converter={StaticResource BoolToVis}}" Margin="0,0,0,16">
+                <Border Background="{DynamicResource BorderSoftBrush}" CornerRadius="6" Padding="14,12" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="Linked to" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Margin="0,0,0,2"/>
+                        <TextBlock Text="{Binding ShopName}" FontWeight="Medium" FontSize="14" Margin="0,0,0,10"/>
+                        <Grid Margin="0,0,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Device ID" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Margin="0,0,16,4"/>
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding DeviceIdShort}" FontSize="11.5" Margin="0,0,0,4"/>
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Machine ID" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Margin="0,0,16,4"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding MachineIdShort}" FontSize="11.5" Margin="0,0,0,4"/>
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Last heartbeat" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Margin="0,0,16,4"/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LastSeenText}" FontSize="11.5" Margin="0,0,0,4"/>
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Linked since" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Margin="0,0,16,4"/>
+                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding LinkedSinceText}" FontSize="11.5" Margin="0,0,0,4"/>
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Account" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Margin="0,0,16,0"/>
+                            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding AccountEmail}" FontSize="11.5"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <Button Content="Refresh connection" Command="{Binding RefreshConnectionCommand}" Padding="12,6" Margin="0,0,8,0"/>
+                    <Button Content="Reconnect" Command="{Binding ReconnectCommand}" Padding="12,6" Margin="0,0,8,0"/>
+                    <Button Content="Unlink" Command="{Binding UnlinkCommand}" Padding="12,6" Margin="0,0,8,0"/>
+                </StackPanel>
+                <Button Content="Sign out" Command="{Binding SignOutCommand}" Padding="12,6"/>
+            </StackPanel>
+
+            <!-- ── State D — Authentication required ── -->
+            <StackPanel Visibility="{Binding IsStateDSessionExpired, Converter={StaticResource BoolToVis}}" Margin="0,0,0,16">
+                <TextBlock Text="Your session has expired." FontWeight="Medium" FontSize="13" Margin="0,0,0,6"/>
+                <TextBlock Text="The device credential is preserved — sign in again to resume."
+                            Style="{StaticResource BodyText}" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                <Button Content="Sign in again" Command="{Binding SignOutCommand}" Padding="12,6"/>
+            </StackPanel>
+
+            <!-- ── State E — Device rejected / disabled ── -->
+            <StackPanel Visibility="{Binding IsStateERejectedOrDisabled, Converter={StaticResource BoolToVis}}" Margin="0,0,0,16">
+                <TextBlock Text="{Binding StatusLine}" FontWeight="Medium" FontSize="13" Margin="0,0,0,6" TextWrapping="Wrap"/>
+                <TextBlock Text="The account session and local print queue are preserved."
+                            Style="{StaticResource BodyText}" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="Re-link this device" Command="{Binding RelinkCommand}" Padding="12,6" Margin="0,0,8,0"
+                                Background="{DynamicResource BrandDarkBrush}" Foreground="White" BorderThickness="0"/>
+                    <Button Content="Sign out" Command="{Binding SignOutCommand}" Padding="12,6"/>
+                </StackPanel>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

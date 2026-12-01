@@ -178,6 +178,17 @@ public partial class App : Application
                     // and the Login screen's status banner (login-first UX).
                     services.AddSingleton<PrintShopCompanion.App.Services.SessionRestoreState>();
 
+                    // Device linking (Phase 3): the explicit auth/linking state
+                    // machine owner + the single-flight link/unlink/relink
+                    // orchestrator. Replaces the implicit devicePaired/
+                    // sessionRestored booleans; backs the Device Link page.
+                    services.AddSingleton<PrintShopCompanion.App.Services.DeviceLinkState>();
+                    services.AddSingleton<PrintShopCompanion.App.Services.LinkingService>(sp =>
+                        new PrintShopCompanion.App.Services.LinkingService(
+                            sp.GetRequiredService<PrintShopCompanion.Core.Contracts.ICredentialStore>(),
+                            shopBackend: () => sp.GetService<IShopBackend>() as HttpShopBackend,
+                            printBackend: () => sp.GetService<IPrintShopBackend>() as HttpPrintShopBackend));
+
                     services.AddSingleton<INavigationService, NavigationService>();
                     services.AddSingleton<MainWindow>();
                     services.AddTransient<LoginViewModel>();
@@ -187,6 +198,7 @@ public partial class App : Application
                     services.AddTransient<PrintQueueViewModel>();
                     services.AddTransient<SyncCenterViewModel>();
                     services.AddTransient<SettingsViewModel>();
+                    services.AddTransient<DeviceLinkViewModel>();
                     services.AddTransient<OrderDetailsViewModel>();
                     services.AddTransient<DiagnosticsViewModel>();
                     services.AddTransient<LoginView>();
@@ -196,6 +208,7 @@ public partial class App : Application
                     services.AddTransient<PrintQueueView>();
                     services.AddTransient<SyncCenterView>();
                     services.AddTransient<SettingsView>();
+                    services.AddTransient<DeviceLinkView>();
                     services.AddTransient<OrderDetailsView>();
                     services.AddTransient<DiagnosticsView>();
                     services.AddSingleton<TrayIconHost>();
