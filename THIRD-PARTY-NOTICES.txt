@@ -24,3 +24,27 @@ entry records the engineering idea and its origin.
 
 Full audit trail: docs/research/OPEN_SOURCE_FEATURE_EVIDENCE_MATRIX.md
 and docs/research/OPEN_SOURCE_LICENSE_COMPATIBILITY.md.
+
+Bundled fonts (SKYLEARn design system, v1.0.2)
+===============================================
+This application bundles the following SIL Open Font License 1.1 fonts
+inside the executable as WPF resources:
+
+  - Atkinson Hyperlegible (Regular, Bold)
+    Copyright 2020 Braille Institute of America, Inc.
+    https://fonts.google.com/specimen/Atkinson+Hyperlegible
+    Licensed under the SIL Open Font License, Version 1.1.
+    http://scripts.sil.org/OFL
+
+  - Nunito (Regular, SemiBold, Bold, ExtraBold — static instances
+    generated from the variable font with fonttools varLib.instancer)
+    Copyright 2014 The Nunito Project Authors
+    (https://github.com/googlefonts/nunito)
+    Licensed under the SIL Open Font License, Version 1.1.
+    http://scripts.sil.org/OFL
+
+Both fonts are licensed under the SIL Open Font License, Version 1.1. The
+license and copyright notice are available at the URLs above and are
+included here by reference. The OFL permits bundling, redistribution, and
+commercial use provided the fonts are not sold by themselves and the
+reserved names are not used for derivative fonts.

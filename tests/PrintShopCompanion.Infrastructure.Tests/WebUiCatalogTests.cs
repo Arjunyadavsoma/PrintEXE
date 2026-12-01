@@ -26,22 +26,25 @@ public class WebUiCatalogTests
     }
 
     [Fact]
-    public void Printing_uses_the_indigo_brand_not_amber()
+    public void Printing_uses_the_sky_deep_brand()
     {
         var s = StatusPresentation.For(OrderStatus.Printing);
-        s.Foreground.Should().Be("#2858CD");   // web brand oklch(0.50 0.19 264)
-        s.Background.Should().Be("#E1EFFF");   // web brand-soft
+        // SKYLEARn web-parity: --accent #1D4ED8 (Sky Deep, WCAG AA with
+        // white at any size) on --accent-tint #DBEAFE (Sky Soft).
+        s.Foreground.Should().Be("#1D4ED8");
+        s.Background.Should().Be("#DBEAFE");
     }
 
     [Theory]
-    // Awaiting payment uses the web's warning-FOREGROUND (dark brown on the
-    // soft amber pill), not the bright warning hue — that's how the web badge
-    // renders; the bright #E48E26 is the warning token itself.
-    [InlineData(OrderStatus.AwaitingPayment, "#7A4B0E")]
-    [InlineData(OrderStatus.Paid, "#006E9E")]              // info
-    [InlineData(OrderStatus.Ready, "#007F3D")]             // success
-    [InlineData(OrderStatus.Collected, "#007F3D")]         // success (Completed)
-    [InlineData(OrderStatus.Cancelled, "#BE222A")]         // danger
+    // SKYLEARn web-parity foregrounds: Awaiting payment = deep sun text on
+    // the sun-soft pill; Paid joins the sky in-flight family (web StatusPill
+    // maps paid → the printing bucket); success = Leaf Deep; danger = deep
+    // coral on Coral Soft. All pairs >= 4.5:1 (WCAG AA).
+    [InlineData(OrderStatus.AwaitingPayment, "#92400E")]
+    [InlineData(OrderStatus.Paid, "#1D4ED8")]
+    [InlineData(OrderStatus.Ready, "#16A34A")]
+    [InlineData(OrderStatus.Collected, "#16A34A")]
+    [InlineData(OrderStatus.Cancelled, "#B91C1C")]
     public void Status_foregrounds_match_web_semantic_tokens(OrderStatus status, string expectedHex)
     {
         StatusPresentation.For(status).Foreground.Should().Be(expectedHex);
@@ -50,7 +53,7 @@ public class WebUiCatalogTests
     [Fact]
     public void AwaitingPayment_pill_uses_warning_soft_background()
     {
-        StatusPresentation.For(OrderStatus.AwaitingPayment).Background.Should().Be("#FFE8CC");
+        StatusPresentation.For(OrderStatus.AwaitingPayment).Background.Should().Be("#FEF3C7");   // sun-soft
     }
 
     [Fact]
@@ -58,7 +61,7 @@ public class WebUiCatalogTests
     {
         var s = StatusPresentation.ForString("mystery_status");
         s.Label.Should().Be("mystery_status");   // web fallback: raw status in a neutral pill
-        s.Foreground.Should().Be("#4B5563");
+        s.Foreground.Should().Be("#475569");   // Ink Muted
     }
 
     [Theory]

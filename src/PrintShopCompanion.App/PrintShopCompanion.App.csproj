@@ -17,6 +17,18 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- SKYLEARn typography — OFL-licensed faces bundled as WPF resources
+         (Fonts/#Atkinson Hyperlegible, Fonts/#Nunito). See
+         THIRD-PARTY-NOTICES.txt for the SIL OFL 1.1 acknowledgments. -->
+    <Resource Include="Fonts\AtkinsonHyperlegible-Regular.ttf" />
+    <Resource Include="Fonts\AtkinsonHyperlegible-Bold.ttf" />
+    <Resource Include="Fonts\Nunito-Regular.ttf" />
+    <Resource Include="Fonts\Nunito-SemiBold.ttf" />
+    <Resource Include="Fonts\Nunito-Bold.ttf" />
+    <Resource Include="Fonts\Nunito-ExtraBold.ttf" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.2" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.2" />

@@ -243,8 +243,8 @@ public sealed class FilterChipBrushConverter : System.Windows.Data.IMultiValueCo
         var active = !string.IsNullOrEmpty(selected) && string.Equals(name, selected, StringComparison.Ordinal);
         var hex = Mode switch
         {
-            "fg" => active ? "#2858CD" : "#374151",
-            _ => active ? "#E1EFFF" : "#F3F4F6",
+            "fg" => active ? "#1D4ED8" : "#334155",
+            _ => active ? "#DBEAFE" : "#EEF2F7",
         };
         return new System.Windows.Media.SolidColorBrush(
             (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
@@ -262,7 +262,7 @@ public sealed class BoolToLiveBrushConverter : IValueConverter
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
         => new System.Windows.Media.SolidColorBrush(
             value is true
-                ? (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#007F3D")
-                : (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#BE222A"));
+                ? (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#16A34A")
+                : (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#DC2626"));
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotSupportedException();
 }

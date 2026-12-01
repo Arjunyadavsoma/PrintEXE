@@ -64,13 +64,13 @@
          Concrete variants set colors/padding. -->
     <ControlTemplate x:Key="ButtonTemplate" TargetType="Button">
         <Grid>
-            <Border x:Name="FocusRing" CornerRadius="{StaticResource ControlRadius}"
+            <Border x:Name="FocusRing" CornerRadius="{StaticResource ButtonRadius}"
                     BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="2"
                     Margin="-2" Opacity="0" IsHitTestVisible="False" />
             <Border x:Name="Bd" Background="{TemplateBinding Background}"
                     BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}"
-                    CornerRadius="{StaticResource ControlRadius}"
+                    CornerRadius="{StaticResource ButtonRadius}"
                     Padding="{TemplateBinding Padding}">
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                   RecognizesAccessKey="True" />
@@ -94,7 +94,7 @@
         </ControlTemplate.Triggers>
     </ControlTemplate>
 
-    <!-- Primary button — indigo brand. The main action on a screen. -->
+    <!-- Primary button — Sky Deep brand. The main action on a screen. -->
     <Style x:Key="PrimaryButton" TargetType="Button">
         <Setter Property="Background" Value="{DynamicResource BrandBrush}" />
         <Setter Property="Foreground" Value="White" />
@@ -143,8 +143,8 @@
         <Setter Property="Template" Value="{StaticResource ButtonTemplate}" />
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="#FBD9D5" />
-                <Setter Property="Foreground" Value="#8F1A20" />
+                <Setter Property="Background" Value="#FEE2E2" />
+                <Setter Property="Foreground" Value="#B91C1C" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Foreground" Value="{DynamicResource DisabledTextBrush}" />
@@ -185,11 +185,11 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="FocusRing" CornerRadius="{StaticResource ControlRadius}"
+                        <Border x:Name="FocusRing" CornerRadius="{StaticResource ButtonRadius}"
                                 BorderBrush="{DynamicResource FocusRingBrush}" BorderThickness="2"
                                 Margin="-2" Opacity="0" IsHitTestVisible="False" />
                         <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                CornerRadius="{StaticResource ControlRadius}"
+                                CornerRadius="{StaticResource ButtonRadius}"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter VerticalAlignment="Center"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -265,8 +265,9 @@
 
     <!-- ==================== TEXT BLOCKS ==================== -->
     <Style x:Key="PageTitleText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource DisplayFontFamily}" />
         <Setter Property="FontSize" Value="{StaticResource FontSizeDisplay}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
 

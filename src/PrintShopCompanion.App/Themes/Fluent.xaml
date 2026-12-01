@@ -44,7 +44,7 @@
         </Style.Triggers>
     </Style>
 
-    <!-- Primary button — amber brand -->
+    <!-- Primary button — legacy (file retired from the merge in v0.7.15) -->
     <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Background" Value="{DynamicResource BrandPrimaryBrush}" />
         <Setter Property="Foreground" Value="{DynamicResource BrandForegroundBrush}" />

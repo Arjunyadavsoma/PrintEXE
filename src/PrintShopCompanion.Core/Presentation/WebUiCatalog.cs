@@ -13,25 +13,25 @@ using PrintShopCompanion.Core.Models;
 ///   - <see cref="Rupees"/>              ≙ web's formatINRFromPaise.
 ///   - <see cref="RelativeTime"/>        ≙ web's timeAgo.
 ///
-/// Colors were converted from the web's oklch() tokens in src/app/globals.css:
-///   brand   oklch(0.50 0.19 264) → #2858CD   (indigo — NOT amber)
-///   info    oklch(0.50 0.13 230) → #006E9E
-///   success oklch(0.52 0.14 152) → #007F3D
-///   warning oklch(0.72 0.15 65)  → #E48E26
-///   danger  oklch(0.52 0.19 25)  → #BE222A
-/// Soft variants are the same hue at oklch L≈0.95; borders at L≈0.80.
+/// Colors mirror the web's SKYLEARn tokens in src/app/globals.css:
+///   brand   #1D4ED8 (Sky Deep — WCAG AA with white at any size)
+///   info    #1D4ED8 (Paid renders the sky in-flight family, web-parity
+///           with StatusPill's paid→printing bucket)
+///   success #16A34A (Leaf Deep) on #DCFCE7 (Leaf Soft)
+///   warning #92400E on #FEF3C7 (Sun Deep on sun soft)
+///   danger  #B91C1C on #FEE2E2 (deep coral on Coral Soft)
 /// </summary>
 public static class StatusPresentation
 {
     public sealed record StatusStyle(string Label, string Foreground, string Background, string Border);
 
-    public static readonly StatusStyle Brand    = new("Printing",          "#2858CD", "#E1EFFF", "#AEBEDF");
-    public static readonly StatusStyle Info     = new("Paid",              "#006E9E", "#DBF3FF", "#9ECAE4");
-    public static readonly StatusStyle Success  = new("Ready for pickup",  "#007F3D", "#E0F5E5", "#A3D8B5");
-    public static readonly StatusStyle SuccessDone = new("Completed",      "#007F3D", "#E0F5E5", "#A3D8B5");
-    public static readonly StatusStyle Warning  = new("Awaiting payment",  "#7A4B0E", "#FFE8CC", "#E3B888");
-    public static readonly StatusStyle Danger   = new("Cancelled",         "#BE222A", "#FFE7E4", "#E8A9A5");
-    public static readonly StatusStyle Neutral  = new("Refunded",          "#4B5563", "#F3F4F6", "#D1D5DB");
+    public static readonly StatusStyle Brand    = new("Printing",          "#1D4ED8", "#DBEAFE", "#93C5FD");
+    public static readonly StatusStyle Info     = new("Paid",              "#1D4ED8", "#DBEAFE", "#93C5FD");
+    public static readonly StatusStyle Success  = new("Ready for pickup",  "#16A34A", "#DCFCE7", "#86EFAC");
+    public static readonly StatusStyle SuccessDone = new("Completed",      "#16A34A", "#DCFCE7", "#86EFAC");
+    public static readonly StatusStyle Warning  = new("Awaiting payment",  "#92400E", "#FEF3C7", "#FCD34D");
+    public static readonly StatusStyle Danger   = new("Cancelled",         "#B91C1C", "#FEE2E2", "#FCA5A5");
+    public static readonly StatusStyle Neutral  = new("Refunded",          "#475569", "#F1F5F9", "#CBD5E1");
 
     /// <summary>Map an order status to its web-identical presentation.</summary>
     public static StatusStyle For(OrderStatus status) => status switch

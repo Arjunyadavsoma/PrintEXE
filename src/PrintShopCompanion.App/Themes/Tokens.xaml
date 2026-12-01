@@ -4,59 +4,70 @@
     xmlns:sys="clr-namespace:System;assembly=System.Runtime">
 
     <!-- ====================================================================
-         PRINTSHOP COMPANION DESIGN SYSTEM
+         PRINTSHOP COMPANION DESIGN SYSTEM — SKYLEARn EDITION
          Centralized design tokens. Use these everywhere; do not hardcode
          colors, fonts, sizes, or spacing in views.
 
-         Color palette (WEB-PARITY — mirrors printshop-saas src/app/globals.css
-         oklch tokens, converted to sRGB; see Core/Presentation/WebUiCatalog.cs):
-           Brand      2858CD (indigo 264)  primary actions, brand identity
-                                          = web brand token oklch(0.50 0.19 264)
-           Accent     1A48BC (indigo hover) = web brand-hover
-           Dark       1638A0 (indigo deep)  pressed/selected text
-           Soft       E1EFFF (indigo tint)  = web brand-soft
-           Softer     E9F2FF (indigo tint)  active nav item background
-           Info       006E9E / DBF3FF       = web info (paid)
-           Success    007F3D / E0F5E5       = web success (ready/completed)
-           Warning    E48E26 / FFE8CC       = web warning (awaiting payment)
-           Danger     BE222A / FFE7E4       = web danger (cancelled)
-           Border     E5E7EB (gray-200)  card borders, divider lines
-           Surface    FFFFFF              cards, panels
-           Background F7F7F8              page background
-           TextPrimary 111827 (gray-900)  headings
-           TextBody   374151 (gray-700)  body text
-           TextMuted  6B7280 (gray-500)  secondary text
-           TextSubtle 9CA3AF (gray-400)  captions, micro labels
+         Color palette (WEB-PARITY — mirrors printshop-saas globals.css
+         SKYLEARn tokens; see Core/Presentation/WebUiCatalog.cs):
+           Brand      1D4ED8 (Sky Deep)  primary actions, brand identity
+                                          = web --accent (WCAG AA: 6.7:1
+                                            with white text at any size)
+           Accent     1E40AF (deepened)  hover/pressed = web --accent-press
+           Dark       1E3A8A (sky-900)   pressed/selected text
+           Soft       DBEAFE (Sky Soft)  = web --accent-tint
+           Softer     EFF6FF             active nav item background
+           Sky        3B82F6             non-text accents (icons, decor)
+           Info       1D4ED8 / DBEAFE    = web info (paid, in flight)
+           Success    16A34A / DCFCE7    Leaf Deep / Leaf Soft (ready)
+           Warning    D97706 / FEF3C7    Sun Deep / sun soft (awaiting)
+           Danger     DC2626 / FEE2E2    deep coral / Coral Soft
+           Border     E2E8F0 (Outline)   card borders, divider lines
+           Surface    FFFFFF             cards, panels
+           Background F8FAFC (Surface)   page background
+           TextPrimary 0F172A (Ink)      headings
+           TextBody   334155             body text
+           TextMuted  64748B             secondary text
+           TextSubtle 94A3B8 (Ink Subtle) captions, micro labels
+
+         Typography (Skylearn, bundled under Fonts/ as OFL-licensed TTFs):
+           Body   Atkinson Hyperlegible — dyslexia-friendly letterforms,
+                  the spec's non-negotiable body face (Regular 400 + Bold 700).
+           Display Nunito — the spec's licensed fallback for Hubot Sans,
+                  rounded terminals (Regular/SemiBold/Bold/ExtraBold).
+           Mono   Cascadia Mono / Consolas — native Windows mono voice.
+           Segoe UI Variable remains in every fallback chain so headless
+           test hosts and font-load failures render identically.
     ==================================================================== -->
 
     <!-- ==================== COLORS ==================== -->
-    <Color x:Key="BrandColor">#2858CD</Color>
-    <Color x:Key="BrandAccentColor">#1A48BC</Color>
-    <Color x:Key="BrandDarkColor">#1638A0</Color>
-    <Color x:Key="BrandSoftColor">#E1EFFF</Color>
-    <Color x:Key="BrandSofterColor">#E9F2FF</Color>
-    <Color x:Key="BrandBorderColor">#AEBEDF</Color>
+    <Color x:Key="BrandColor">#1D4ED8</Color>
+    <Color x:Key="BrandAccentColor">#1E40AF</Color>
+    <Color x:Key="BrandDarkColor">#1E3A8A</Color>
+    <Color x:Key="BrandSoftColor">#DBEAFE</Color>
+    <Color x:Key="BrandSofterColor">#EFF6FF</Color>
+    <Color x:Key="BrandBorderColor">#93C5FD</Color>
     <Color x:Key="SurfaceColor">#FFFFFF</Color>
-    <Color x:Key="BackgroundColor">#F7F7F8</Color>
-    <Color x:Key="BorderColor">#E5E7EB</Color>
-    <Color x:Key="BorderSoftColor">#F3F4F6</Color>
-    <Color x:Key="TextPrimaryColor">#111827</Color>
-    <Color x:Key="TextBodyColor">#374151</Color>
-    <Color x:Key="TextMutedColor">#6B7280</Color>
-    <Color x:Key="TextSubtleColor">#9CA3AF</Color>
-    <Color x:Key="SuccessColor">#007F3D</Color>
-    <Color x:Key="SuccessSoftColor">#E0F5E5</Color>
-    <Color x:Key="SuccessBorderColor">#A3D8B5</Color>
-    <Color x:Key="WarningColor">#E48E26</Color>
-    <Color x:Key="WarningSoftColor">#FFE8CC</Color>
-    <Color x:Key="WarningBorderColor">#E3B888</Color>
-    <Color x:Key="WarningForegroundColor">#7A4B0E</Color>
-    <Color x:Key="DangerColor">#BE222A</Color>
-    <Color x:Key="DangerSoftColor">#FFE7E4</Color>
-    <Color x:Key="DangerBorderColor">#E8A9A5</Color>
-    <Color x:Key="InfoColor">#006E9E</Color>
-    <Color x:Key="InfoSoftColor">#DBF3FF</Color>
-    <Color x:Key="InfoBorderColor">#9ECAE4</Color>
+    <Color x:Key="BackgroundColor">#F8FAFC</Color>
+    <Color x:Key="BorderColor">#E2E8F0</Color>
+    <Color x:Key="BorderSoftColor">#EEF2F7</Color>
+    <Color x:Key="TextPrimaryColor">#0F172A</Color>
+    <Color x:Key="TextBodyColor">#334155</Color>
+    <Color x:Key="TextMutedColor">#64748B</Color>
+    <Color x:Key="TextSubtleColor">#94A3B8</Color>
+    <Color x:Key="SuccessColor">#16A34A</Color>
+    <Color x:Key="SuccessSoftColor">#DCFCE7</Color>
+    <Color x:Key="SuccessBorderColor">#86EFAC</Color>
+    <Color x:Key="WarningColor">#D97706</Color>
+    <Color x:Key="WarningSoftColor">#FEF3C7</Color>
+    <Color x:Key="WarningBorderColor">#FCD34D</Color>
+    <Color x:Key="WarningForegroundColor">#92400E</Color>
+    <Color x:Key="DangerColor">#DC2626</Color>
+    <Color x:Key="DangerSoftColor">#FEE2E2</Color>
+    <Color x:Key="DangerBorderColor">#FCA5A5</Color>
+    <Color x:Key="InfoColor">#1D4ED8</Color>
+    <Color x:Key="InfoSoftColor">#DBEAFE</Color>
+    <Color x:Key="InfoBorderColor">#93C5FD</Color>
 
     <SolidColorBrush x:Key="BrandBrush" Color="{StaticResource BrandColor}" />
     <SolidColorBrush x:Key="BrandAccentBrush" Color="{StaticResource BrandAccentColor}" />
@@ -87,11 +98,13 @@
     <SolidColorBrush x:Key="InfoBorderBrush" Color="{StaticResource InfoBorderColor}" />
 
     <!-- ==================== TYPOGRAPHY ==================== -->
-    <!-- v0.7.15: Segoe UI Variable — the Windows 11 system voice. The
-         fallback chain keeps Windows 10 (plain Segoe UI) and headless
-         test hosts rendering identically. One family for the whole app
-         (Operate-mode rule: product UI does not need a display pairing). -->
-    <FontFamily x:Key="AppFontFamily">Segoe UI Variable Display, Segoe UI Variable, Segoe UI, sans-serif</FontFamily>
+    <!-- SKYLEARn typography — bundled OFL fonts (Fonts/*.ttf, Resource
+         build action). Body = Atkinson Hyperlegible (dyslexia-friendly,
+         spec mandate); Display = Nunito (the spec's Hubot Sans fallback,
+         rounded terminals). Segoe UI Variable stays in every chain so
+         headless CI hosts and any font-load failure render identically. -->
+    <FontFamily x:Key="AppFontFamily">Fonts/#Atkinson Hyperlegible, Segoe UI Variable Display, Segoe UI Variable, Segoe UI, sans-serif</FontFamily>
+    <FontFamily x:Key="DisplayFontFamily">Fonts/#Nunito, Fonts/#Atkinson Hyperlegible, Segoe UI Variable Display, Segoe UI, sans-serif</FontFamily>
     <FontFamily x:Key="MonoFontFamily">Cascadia Mono, Consolas, monospace</FontFamily>
 
     <sys:Double x:Key="FontSizeDisplay">22</sys:Double>
@@ -108,7 +121,7 @@
          focus ring = brand; disabled = 40% body text on soft border. -->
     <Color x:Key="HoverOverlayColor">#14000000</Color>
     <Color x:Key="PressedOverlayColor">#28000000</Color>
-    <Color x:Key="FocusRingColor">#2858CD</Color>
+    <Color x:Key="FocusRingColor">#1D4ED8</Color>
     <Color x:Key="DisabledTextColor">#9CA3AF</Color>
     <SolidColorBrush x:Key="HoverOverlayBrush" Color="{StaticResource HoverOverlayColor}" />
     <SolidColorBrush x:Key="PressedOverlayBrush" Color="{StaticResource PressedOverlayColor}" />
@@ -120,7 +133,7 @@
     <SolidColorBrush x:Key="SkeletonBaseBrush" Color="{StaticResource SkeletonBaseColor}" />
     <SolidColorBrush x:Key="SkeletonShineBrush" Color="{StaticResource SkeletonShineColor}" />
     <!-- Table header surface — second neutral layer for panels/bars -->
-    <Color x:Key="SubsurfaceColor">#FAFAFB</Color>
+    <Color x:Key="SubsurfaceColor">#F1F5F9</Color>
     <SolidColorBrush x:Key="SubsurfaceBrush" Color="{StaticResource SubsurfaceColor}" />
 
     <!-- ==================== SPACING ==================== -->
@@ -142,10 +155,16 @@
     <Thickness x:Key="PrimaryButtonPadding">20,10,20,10</Thickness>
 
     <!-- ==================== CORNER RADIUS ==================== -->
-    <CornerRadius x:Key="CardRadius">10</CornerRadius>
-    <CornerRadius x:Key="ControlRadius">6</CornerRadius>
-    <CornerRadius x:Key="PillRadius">12</CornerRadius>
-    <CornerRadius x:Key="AvatarRadius">20</CornerRadius>
+    <!-- Skylearn radius scale adapted for desktop density: inputs/chips 8,
+         buttons 16 (ButtonRadius), cards 16 (queue rows stay compact;
+         the spec's 20px card radius is available as CardRadiusLarge for
+         hero/feature cards), pills + avatars fully round. -->
+    <CornerRadius x:Key="CardRadius">16</CornerRadius>
+    <CornerRadius x:Key="CardRadiusLarge">20</CornerRadius>
+    <CornerRadius x:Key="ControlRadius">8</CornerRadius>
+    <CornerRadius x:Key="ButtonRadius">16</CornerRadius>
+    <CornerRadius x:Key="PillRadius">999</CornerRadius>
+    <CornerRadius x:Key="AvatarRadius">999</CornerRadius>
 
     <!-- ==================== TIMING (v0.7.15) ==================== -->
     <!-- Operate doctrine: 150–250ms, motion conveys state only. -->
