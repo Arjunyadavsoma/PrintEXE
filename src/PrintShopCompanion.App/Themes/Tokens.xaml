@@ -11,11 +11,11 @@
          Color palette (WEB-PARITY — mirrors printshop-saas globals.css
          SKYLEARn tokens; see Core/Presentation/WebUiCatalog.cs):
            Brand      1D4ED8 (Sky Deep)  primary actions, brand identity
-                                          = web --accent (WCAG AA: 6.7:1
+                                          = web accent token (WCAG AA: 6.7:1
                                             with white text at any size)
-           Accent     1E40AF (deepened)  hover/pressed = web --accent-press
+           Accent     1E40AF (deepened)  hover/pressed = web accent-press token
            Dark       1E3A8A (sky-900)   pressed/selected text
-           Soft       DBEAFE (Sky Soft)  = web --accent-tint
+           Soft       DBEAFE (Sky Soft)  = web accent-tint token
            Softer     EFF6FF             active nav item background
            Sky        3B82F6             non-text accents (icons, decor)
            Info       1D4ED8 / DBEAFE    = web info (paid, in flight)
