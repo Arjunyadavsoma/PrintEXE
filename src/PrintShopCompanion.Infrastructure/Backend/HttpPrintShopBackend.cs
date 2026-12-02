@@ -665,7 +665,10 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         {
             printerName = resolvedPrinter,
             version = ThisApp.Version,
-            os = "win32"
+            os = "win32",
+            // Unified device control: keep the server's capability record
+            // current (it gates which command types may be issued to us).
+            capabilities = Core.Models.CommandType.AdvertisedCapabilities,
         };
         using var req = new HttpRequestMessage(HttpMethod.Post, url)
         {
@@ -1328,6 +1331,55 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     /// code is null on pre-code servers — callers treat null as
     /// DEVICE_TOKEN_INVALID. Never includes token material.
     /// </summary>
+    // ─────────────────── Unified device control: desired-state config ───────────────────
+
+    /// <summary>
+    /// GET /api/v1/companion/device-config — pull the device's desired
+    /// configuration (device-level desired JSON + per-printer desired states)
+    /// and the last-acked applied version. Read-only; device-token-authed.
+    /// </summary>
+    public async Task<string> GetDeviceConfigRawAsync(CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("companion/device-config");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            throw await DeviceTokenRejectedAsync(resp, ct);
+        await EnsureNotBackendMisconfiguredAsync(resp, ct);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(ct);
+    }
+
+    /// <summary>
+    /// POST /api/v1/companion/device-config/ack — report the desired-config
+    /// version this device has applied (monotonic server-side). Optional
+    /// structured <paramref name="applyError"/> when application failed.
+    /// </summary>
+    public async Task AckDeviceConfigAsync(int appliedVersion, string? applyError = null, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("companion/device-config/ack");
+        var body = new Dictionary<string, object?>
+        {
+            ["appliedVersion"] = appliedVersion,
+        };
+        if (applyError is not null) body["applyError"] = applyError;
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = JsonContent.Create(body)
+        };
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            throw await DeviceTokenRejectedAsync(resp, ct);
+        await EnsureNotBackendMisconfiguredAsync(resp, ct);
+        resp.EnsureSuccessStatusCode();
+    }
+
     private async Task<DeviceTokenRejectedException> DeviceTokenRejectedAsync(
         HttpResponseMessage resp, CancellationToken ct, string? context = null)
     {

@@ -150,6 +150,21 @@ public static class InfrastructureModule
         services.AddSingleton<Commands.CommandExecutor>();
         services.AddSingleton<Commands.CommandPoller>();
 
+        // Unified device control: the Incident-C cloud-work gate (stops
+        // printer-sync/sync-engine cloud retries after a confirmed auth
+        // verdict; cleared only by a successful authenticated call) and the
+        // host hooks for restart-class commands (socket reconnect is wired
+        // for real; application restart stays host-wired).
+        services.AddSingleton<Core.Services.CloudWorkGate>();
+        services.AddSingleton(sp => new Core.Services.RemoteControlHooks
+        {
+            RestartCloudConnection = async ct =>
+            {
+                await sp.GetRequiredService<Backend.SocketIoRealtimeClient>().ForceReconnectAsync();
+                return "socket reconnected";
+            },
+        });
+
         // Auto-update — checks GitHub releases for newer versions
         services.AddHttpClient<IUpdateService, GitHubUpdateService>();
 

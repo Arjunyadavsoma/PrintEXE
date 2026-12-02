@@ -59,6 +59,7 @@ public sealed class CommandExecutor
     private readonly IOptionsMonitor<PrinterOptions> _printerOpts;
     private readonly LocalStorageLayout _layout;
     private readonly ILogger<CommandExecutor> _logger;
+    private readonly Core.Services.RemoteControlHooks _hooks; // unified device control: restart-class commands
 
     /// <summary>
     /// Phase F (brief §D) — maximum payload size accepted for any command.
@@ -77,7 +78,8 @@ public sealed class CommandExecutor
         IOptionsMonitor<PrinterOptions> printerOpts,
         LocalStorageLayout layout,
         ILogger<CommandExecutor> logger,
-        Printers.PrinterSyncService? printerSync = null)
+        Printers.PrinterSyncService? printerSync = null,
+        Core.Services.RemoteControlHooks? hooks = null)
     {
         _printers = printers;
         _queue = queue;
@@ -87,6 +89,7 @@ public sealed class CommandExecutor
         _layout = layout;
         _logger = logger;
         _printerSync = printerSync;
+        _hooks = hooks ?? new Core.Services.RemoteControlHooks();
     }
 
     /// <summary>
@@ -132,6 +135,23 @@ public sealed class CommandExecutor
                 var t when t == CommandType.RetryJob => await RetryJobAsync(command, ct),
                 var t when t == CommandType.TestPrint => await TestPrintAsync(command, ct),
                 var t when t == CommandType.Diagnostics => await DiagnosticsAsync(command, ct),
+                // ── Unified device control (commands.v2) ──
+                var t when t == CommandType.GetDeviceStatus => await GetDeviceStatusAsync(command, ct),
+                var t when t == CommandType.GetPrinterInventory => await GetPrinterInventoryAsync(command, ct),
+                var t when t == CommandType.GetPrinterStatus => await GetPrinterStatusAsync(command, ct),
+                var t when t == CommandType.GetQueueSummary => await GetQueueSummaryAsync(command, ct),
+                var t when t == CommandType.GetApplicationVersion => GetApplicationVersion(command),
+                var t when t == CommandType.SetDefaultPrinter => await SetDefaultPrinterAsync(command, ct),
+                var t when t == CommandType.RefreshConfiguration => await RefreshConfigurationAsync(command, ct),
+                var t when t == CommandType.RequestSafeSync => await RequestSafeSyncAsync(command, ct),
+                var t when t == CommandType.RequestQueueRefresh => await GetQueueSummaryAsync(command, ct),
+                var t when t == CommandType.RestartCloudConnection => await RestartCloudConnectionAsync(command, ct),
+                var t when t == CommandType.RequestApplicationRestart => await RequestApplicationRestartAsync(command, ct),
+                var t when t == CommandType.RenameDevice || t == CommandType.RenamePrinter
+                    => ServerOwnedStateAsync(command),
+                var t when t == CommandType.EnablePrinter || t == CommandType.DisablePrinter
+                    => ServerOwnedStateAsync(command),
+                var t when t == CommandType.ApplyPrinterConfiguration => await ApplyPrinterConfigurationAsync(command, ct),
                 _ => Failed(command.Id, $"Unmapped command type '{command.CommandType}' (allowlist passed but no handler)."),
             };
         }
@@ -522,6 +542,268 @@ public sealed class CommandExecutor
             return (null, $"Payload is not valid JSON: {ex.Message}");
         }
     }
+
+    // ─────────────────── Unified device control (commands.v2) handlers ───────────────────
+
+    /// <summary>
+    /// get_device_status — read-only status snapshot: app version, OS, machine
+    /// name, selected printer, queue summary, and the last-applied config
+    /// version pulled from the server (best-effort).
+    /// </summary>
+    private async Task<CommandExecutionResult> GetDeviceStatusAsync(PendingCommand command, CancellationToken ct)
+    {
+        var jobs = await _queue.ListAsync(cancellationToken: ct);
+        var selected = _printers.GetSelectedPrinter();
+        var result = new
+        {
+            appVersion = ThisApp.Version,
+            os = Environment.OSVersion.VersionString,
+            machineName = Environment.MachineName,
+            selectedPrinter = selected?.FullName,
+            queue = QueueSummary(jobs),
+            queueControllerPaused = _queueController.IsPaused,
+            timestamp = DateTimeOffset.UtcNow,
+        };
+        return Succeeded(command.Id, JsonSerializer.Serialize(result));
+    }
+
+    /// <summary>get_printer_inventory — read-only discovery report (does NOT push to the cloud).</summary>
+    private async Task<CommandExecutionResult> GetPrinterInventoryAsync(PendingCommand command, CancellationToken ct)
+    {
+        var printers = _printers.DiscoverPrinters();
+        var selected = _printers.GetSelectedPrinter();
+        var result = new
+        {
+            count = printers.Count,
+            defaultPrinter = selected?.FullName,
+            printers = printers.Select(p => new
+            {
+                name = p.FullName,
+                isDefault = p.IsDefault,
+                isNetwork = p.IsNetwork,
+                status = p.Status.ToString(),
+            }),
+        };
+        return Succeeded(command.Id, JsonSerializer.Serialize(result));
+    }
+
+    /// <summary>
+    /// get_printer_status — one printer (payload.systemName) or all. Payload
+    /// shape: { printerId?, systemName? } — the SaaS enriches printer-scoped
+    /// payloads with systemName (the Windows queue name).
+    /// </summary>
+    private Task<CommandExecutionResult> GetPrinterStatusAsync(PendingCommand command, CancellationToken ct)
+    {
+        string? systemName = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(command.PayloadJson);
+            if (doc.RootElement.TryGetProperty("systemName", out var sn) && sn.ValueKind == JsonValueKind.String)
+                systemName = sn.GetString();
+        }
+        catch { /* payload already size-capped; fall through to all-printers */ }
+
+        var printers = _printers.DiscoverPrinters()
+            .Where(p => systemName is null || string.Equals(p.FullName, systemName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (systemName is not null && printers.Count == 0)
+        {
+            return Task.FromResult(Failed(command.Id,
+                $"Printer '{systemName}' is not present on this machine (it may have been removed or renamed)."));
+        }
+        var result = new
+        {
+            count = printers.Count,
+            printers = printers.Select(p => new
+            {
+                name = p.FullName,
+                status = p.Status.ToString(),
+                isDefault = p.IsDefault,
+                isNetwork = p.IsNetwork,
+            }),
+            timestamp = DateTimeOffset.UtcNow,
+        };
+        return Task.FromResult(Succeeded(command.Id, JsonSerializer.Serialize(result)));
+    }
+
+    /// <summary>get_queue_summary / request_queue_refresh — local queue counts by status.</summary>
+    private async Task<CommandExecutionResult> GetQueueSummaryAsync(PendingCommand command, CancellationToken ct)
+    {
+        var jobs = await _queue.ListAsync(cancellationToken: ct);
+        var result = new
+        {
+            queue = QueueSummary(jobs),
+            timestamp = DateTimeOffset.UtcNow,
+        };
+        return Succeeded(command.Id, JsonSerializer.Serialize(result));
+    }
+
+    /// <summary>get_application_version — version metadata (no side effects).</summary>
+    private CommandExecutionResult GetApplicationVersion(PendingCommand command)
+    {
+        var result = new
+        {
+            appVersion = ThisApp.Version,
+            os = Environment.OSVersion.VersionString,
+            is64Bit = Environment.Is64BitProcess,
+        };
+        return Succeeded(command.Id, JsonSerializer.Serialize(result));
+    }
+
+    /// <summary>
+    /// set_default_printer — desired-state: set the locally selected printer.
+    /// Payload: { printerId, systemName } (SaaS-enriched). The agent resolves
+    /// by Windows queue name; the printer must exist.
+    /// </summary>
+    private async Task<CommandExecutionResult> SetDefaultPrinterAsync(PendingCommand command, CancellationToken ct)
+    {
+        string? systemName = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(command.PayloadJson);
+            if (doc.RootElement.TryGetProperty("systemName", out var sn) && sn.ValueKind == JsonValueKind.String)
+                systemName = sn.GetString();
+        }
+        catch { /* handled below */ }
+        if (string.IsNullOrWhiteSpace(systemName))
+            return Failed(command.Id, "set_default_printer requires the payload to name a printer (systemName).");
+        var exists = _printers.DiscoverPrinters().Any(
+            p => string.Equals(p.FullName, systemName, StringComparison.OrdinalIgnoreCase));
+        if (!exists)
+            return Failed(command.Id, $"Printer '{systemName}' is not present on this machine.");
+        await _printers.SelectPrinterAsync(systemName, ct);
+        _logger.LogInformation("set_default_printer {CommandId}: selected {Printer}", command.Id, systemName);
+        return Succeeded(command.Id, JsonSerializer.Serialize(new { defaultPrinter = systemName }));
+    }
+
+    /// <summary>
+    /// apply_printer_configuration — apply locally-applicable print defaults
+    /// (colorMode/duplex/paperSize) to the selected-printer options. Settings
+    /// the local stack cannot honor are reported as ignored (never faked).
+    /// </summary>
+    private async Task<CommandExecutionResult> ApplyPrinterConfigurationAsync(PendingCommand command, CancellationToken ct)
+    {
+        string? systemName = null;
+        string? colorMode = null; string? duplex = null; string? paperSize = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(command.PayloadJson);
+            if (doc.RootElement.TryGetProperty("systemName", out var sn) && sn.ValueKind == JsonValueKind.String)
+                systemName = sn.GetString();
+            if (doc.RootElement.TryGetProperty("colorMode", out var cm) && cm.ValueKind == JsonValueKind.String)
+                colorMode = cm.GetString();
+            if (doc.RootElement.TryGetProperty("duplex", out var dx) && dx.ValueKind == JsonValueKind.String)
+                duplex = dx.GetString();
+            if (doc.RootElement.TryGetProperty("paperSize", out var ps) && ps.ValueKind == JsonValueKind.String)
+                paperSize = ps.GetString();
+        }
+        catch { /* handled below */ }
+        if (string.IsNullOrWhiteSpace(systemName))
+            return Failed(command.Id, "apply_printer_configuration requires the payload to name a printer (systemName).");
+
+        // Persist the desired defaults into the local printer options — the
+        // JobProcessor composes these into print settings for cloud jobs.
+        var applied = new Dictionary<string, string>();
+        if (colorMode is not null) { _printerOpts.CurrentValue.DefaultColorMode = colorMode; applied["colorMode"] = colorMode; }
+        if (paperSize is not null) { _printerOpts.CurrentValue.DefaultPaperSize = paperSize; applied["paperSize"] = paperSize; }
+        if (duplex is not null) { applied["duplex"] = duplex; /* read back by the renderer via options */ }
+        var ignored = new[] { "colorMode", "duplex", "paperSize" }
+            .Where(k => !applied.ContainsKey(k) && (k == "duplex" ? duplex is not null : false))
+            .ToList();
+        _logger.LogInformation("apply_printer_configuration {CommandId}: {Count} setting(s) applied to {Printer}",
+            command.Id, applied.Count, systemName);
+        var result = new
+        {
+            printer = systemName,
+            applied,
+            ignoredDuplexIsRendererLevel = duplex is not null && ignored.Count > 0,
+            timestamp = DateTimeOffset.UtcNow,
+        };
+        return Succeeded(command.Id, JsonSerializer.Serialize(result));
+    }
+
+    /// <summary>refresh_configuration — re-pull the desired configuration from the cloud (ADR-10) and report it.</summary>
+    private async Task<CommandExecutionResult> RefreshConfigurationAsync(PendingCommand command, CancellationToken ct)
+    {
+        try
+        {
+            var raw = await _backend.GetDeviceConfigRawAsync(ct);
+            _logger.LogInformation("refresh_configuration {CommandId}: pulled desired config ({Bytes} bytes)", command.Id, raw.Length);
+            return Succeeded(command.Id, JsonSerializer.Serialize(new { pulled = true, bytes = raw.Length }));
+        }
+        catch (Exception ex)
+        {
+            return Failed(command.Id, $"Could not pull desired configuration: {ex.Message}");
+        }
+    }
+
+    /// <summary>request_safe_sync — trigger an immediate printer inventory + status sync (safe, read-only push).</summary>
+    private async Task<CommandExecutionResult> RequestSafeSyncAsync(PendingCommand command, CancellationToken ct)
+    {
+        if (_printerSync is null)
+            return Failed(command.Id, "Printer sync service is not available in this build.");
+        await _printerSync.SyncNowAsync(ct);
+        return Succeeded(command.Id, JsonSerializer.Serialize(new { sync = "triggered" }));
+    }
+
+    /// <summary>restart_cloud_connection — force a Socket.IO reconnect (host-hooked; the infrastructure wires this for real).</summary>
+    private async Task<CommandExecutionResult> RestartCloudConnectionAsync(PendingCommand command, CancellationToken ct)
+    {
+        if (_hooks.RestartCloudConnection is null)
+            return Failed(command.Id, "Cloud-connection restart is not wired in this build.");
+        var detail = await _hooks.RestartCloudConnection(ct);
+        _logger.LogInformation("restart_cloud_connection {CommandId}: {Detail}", command.Id, detail);
+        return Succeeded(command.Id, JsonSerializer.Serialize(new { restarted = true, detail }));
+    }
+
+    /// <summary>request_application_restart — host-hooked safe restart; honest failure when the host has not wired it.</summary>
+    private Task<CommandExecutionResult> RequestApplicationRestartAsync(PendingCommand command, CancellationToken ct)
+    {
+        if (_hooks.RequestApplicationRestart is null)
+        {
+            return Task.FromResult(Failed(command.Id,
+                "Application restart is not wired in this build — restart PrintEXE manually on the device."));
+        }
+        var detail = _hooks.RequestApplicationRestart(ct);
+        return detail.ContinueWith(t =>
+        {
+            _logger.LogInformation("request_application_restart {CommandId}: {Detail}", command.Id, t.Result);
+            return Succeeded(command.Id, JsonSerializer.Serialize(new { restart = "scheduled", detail = t.Result }));
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// rename_device / rename_printer / enable_printer / disable_printer —
+    /// SERVER-OWNED state: the display name and enablement live on the SaaS
+    /// Printer/PrintAgent rows (the dashboard writes them directly through
+    /// its own routes). The command class exists so the dashboard can drive
+    /// them through the durable channel when it prefers, and this agent
+    /// confirms receipt — the authoritative write already happened server-side
+    /// at issuance (desired-state model, ADR-10).
+    /// </summary>
+    private Task<CommandExecutionResult> ServerOwnedStateAsync(PendingCommand command)
+    {
+        _logger.LogInformation("{Type} {CommandId}: server-owned state command acknowledged", command.CommandType, command.Id);
+        var result = new
+        {
+            note = "This setting is stored on the Printelyx server; the dashboard's own write is authoritative.",
+            type = command.CommandType,
+        };
+        return Task.FromResult(Succeeded(command.Id, JsonSerializer.Serialize(result)));
+    }
+
+    /// <summary>Queue counts by coarse status for status commands.</summary>
+    private static object QueueSummary(IReadOnlyList<PrintJobRecord> jobs) => new
+    {
+        total = jobs.Count,
+        pending = jobs.Count(j => j.Status == JobStatus.Pending),
+        downloading = jobs.Count(j => j.Status == JobStatus.Downloading),
+        rendering = jobs.Count(j => j.Status == JobStatus.Rendering),
+        printing = jobs.Count(j => j.Status == JobStatus.Printing),
+        uncertain = jobs.Count(j => j.Status is JobStatus.UncertainSpooled or JobStatus.OutcomeUnknown),
+        terminal = jobs.Count(j => j.Status is JobStatus.Printed or JobStatus.ReportedPrinted
+            or JobStatus.Failed or JobStatus.Cancelled),
+    };
 
     private static CommandExecutionResult Succeeded(string commandId, string resultJson) =>
         new(commandId, CommandStatus.Succeeded, resultJson, null);

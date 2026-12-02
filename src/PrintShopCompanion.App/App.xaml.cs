@@ -1313,6 +1313,15 @@ public partial class App : Application
     /// </summary>
     private void HandleDeviceCredentialRejected(Exception ex, string source)
     {
+        // Unified device control (Incident C closure): stop ALL non-essential
+        // cloud work — PrinterSyncService/SyncEngine consult this gate.
+        try
+        {
+            _host?.Services.GetRequiredService<PrintShopCompanion.Core.Services.CloudWorkGate>()
+                .Trip("device-credential-rejected");
+        }
+        catch { /* the gate is best-effort; the breaker itself already ran */ }
+
         if (System.Threading.Interlocked.Exchange(ref _credentialRejectionHandled, 1) == 1) return;
         Log.Warning(ex,
             "Device credential REJECTED by backend ({Source}) — circuit breaker: stopping heartbeat + command poll, clearing device credential, transitioning to DeviceRejected",
@@ -1357,6 +1366,16 @@ public partial class App : Application
     /// </summary>
     private void HandleDeviceDisabled(DeviceDisabledException ex, string source)
     {
+        // Unified device control (Incident C closure): same gate for the
+        // disabled verdict (403 DEVICE_DISABLED) — cloud work stops until
+        // the device is re-enabled (the 60s watch clears the gate on success).
+        try
+        {
+            _host?.Services.GetRequiredService<PrintShopCompanion.Core.Services.CloudWorkGate>()
+                .Trip("device-disabled");
+        }
+        catch { /* best-effort */ }
+
         if (System.Threading.Interlocked.Exchange(ref _credentialRejectionHandled, 1) == 1) return;
         Log.Warning(ex,
             "Device DISABLED by the shop administrator ({Source}) — stopping heartbeat + command poll. The credential is kept; ask the shopkeeper to re-enable this device from /shop/devices.",

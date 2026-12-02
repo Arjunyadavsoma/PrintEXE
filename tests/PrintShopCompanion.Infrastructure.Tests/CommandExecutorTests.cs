@@ -52,6 +52,142 @@ public class CommandExecutorTests
         return new CommandExecutor(printers, queue, backend, queueController, printerOpts, layout, logger);
     }
 
+
+    // ─── Unified device control (commands.v2) ────────────────────────────
+
+    [Fact]
+    public async Task V2_allowlist_includes_all_new_types()
+    {
+        // The extended allowlist must recognize every commands.v2 type; the
+        // executor no longer rejects them as unsupported.
+        string[] v2 =
+        [
+            CommandType.GetDeviceStatus, CommandType.GetPrinterInventory, CommandType.GetPrinterStatus,
+            CommandType.GetQueueSummary, CommandType.GetApplicationVersion, CommandType.RenameDevice,
+            CommandType.RenamePrinter, CommandType.SetDefaultPrinter, CommandType.EnablePrinter,
+            CommandType.DisablePrinter, CommandType.ApplyPrinterConfiguration, CommandType.RefreshConfiguration,
+            CommandType.RestartCloudConnection, CommandType.RequestSafeSync, CommandType.RequestApplicationRestart,
+            CommandType.RequestQueueRefresh,
+        ];
+        foreach (var t in v2)
+        {
+            CommandType.IsAllowed(t).Should().BeTrue($"type {t} must be allowlisted");
+        }
+    }
+
+    [Fact]
+    public async Task GetApplicationVersion_reports_version_metadata()
+    {
+        var exec = Make(out _, out _, out _, out _);
+        var result = await exec.ExecuteAsync(Cmd("v1", CommandType.GetApplicationVersion), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Succeeded);
+        result.ResultJson.Should().Contain("appVersion");
+    }
+
+    [Fact]
+    public async Task GetQueueSummary_reports_counts_by_status()
+    {
+        var exec = Make(out var queue, out _, out _, out _);
+        queue.Jobs["j1"] = new PrintJobRecord { JobId = "j1", ShopId = "s", DeviceId = "d", Status = JobStatus.Pending };
+        queue.Jobs["j2"] = new PrintJobRecord { JobId = "j2", ShopId = "s", DeviceId = "d", Status = JobStatus.Printed };
+        var result = await exec.ExecuteAsync(Cmd("q1", CommandType.GetQueueSummary), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Succeeded);
+        using var doc = JsonDocument.Parse(result.ResultJson!);
+        doc.RootElement.GetProperty("queue").GetProperty("total").GetInt32().Should().Be(2);
+        doc.RootElement.GetProperty("queue").GetProperty("pending").GetInt32().Should().Be(1);
+        doc.RootElement.GetProperty("queue").GetProperty("terminal").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetPrinterStatus_reports_all_printers_when_no_name_given()
+    {
+        var exec = Make(out _, out var printers, out _, out _);
+        var result = await exec.ExecuteAsync(Cmd("ps1", CommandType.GetPrinterStatus), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Succeeded);
+        using var doc = JsonDocument.Parse(result.ResultJson!);
+        doc.RootElement.GetProperty("count").GetInt32().Should().Be(printers.Printers.Count);
+    }
+
+    [Fact]
+    public async Task GetPrinterStatus_fails_for_a_printer_not_on_this_machine()
+    {
+        var exec = Make(out _, out _, out _, out _);
+        var result = await exec.ExecuteAsync(
+            Cmd("ps2", CommandType.GetPrinterStatus, """{"systemName":"Ghost Printer"}"""), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Failed);
+        result.Error.Should().Contain("not present on this machine");
+    }
+
+    [Fact]
+    public async Task SetDefaultPrinter_selects_the_named_printer()
+    {
+        var exec = Make(out _, out var printers, out _, out _);
+        var payload = """{"printerId":"abc12345","systemName":"HP LaserJet"}""";
+        var result = await exec.ExecuteAsync(Cmd("sd1", CommandType.SetDefaultPrinter, payload), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Succeeded);
+        printers.LastSelected.Should().Be("HP LaserJet");
+    }
+
+    [Fact]
+    public async Task SetDefaultPrinter_fails_without_a_printer_name()
+    {
+        var exec = Make(out _, out _, out _, out _);
+        var result = await exec.ExecuteAsync(
+            Cmd("sd2", CommandType.SetDefaultPrinter, """{"printerId":"abc12345"}"""), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Failed);
+        result.Error.Should().Contain("systemName");
+    }
+
+    [Fact]
+    public async Task ApplyPrinterConfiguration_applies_local_defaults()
+    {
+        var exec = Make(out _, out _, out _, out _);
+        var opts = new PrinterOptions();
+        var payload = """{"printerId":"abc12345","systemName":"HP LaserJet","colorMode":"monochrome","paperSize":"a4"}""";
+        // Rebuild the executor with visible options.
+        var queue = new FakeQueue(); var printers = new FakePrinter(); var backend = new FakeBackend();
+        var qc = new FakeQueueController();
+        var monitor = new FakeOptionsMonitor(opts);
+        var layout = new PrintShopCompanion.Infrastructure.Storage.LocalStorageLayout(
+            Microsoft.Extensions.Options.Options.Create(new PrintShopCompanion.Core.Options.StorageOptions()),
+            rootOverride: System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cmdexec-tests"));
+        exec = new CommandExecutor(printers, queue, backend, qc, monitor, layout,
+            new Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandExecutor>());
+        var result = await exec.ExecuteAsync(Cmd("ap1", CommandType.ApplyPrinterConfiguration, payload), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Succeeded);
+        monitor.CurrentValue.DefaultColorMode.Should().Be("monochrome");
+        monitor.CurrentValue.DefaultPaperSize.Should().Be("a4");
+    }
+
+    [Fact]
+    public async Task RestartCloudConnection_fails_honestly_when_not_wired()
+    {
+        // No hooks wired in the unit-test executor → honest failure, never a fake success.
+        var exec = Make(out _, out _, out _, out _);
+        var result = await exec.ExecuteAsync(Cmd("rc1", CommandType.RestartCloudConnection), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Failed);
+        result.Error.Should().Contain("not wired");
+    }
+
+    [Fact]
+    public async Task RequestApplicationRestart_fails_honestly_when_not_wired()
+    {
+        var exec = Make(out _, out _, out _, out _);
+        var result = await exec.ExecuteAsync(Cmd("rr1", CommandType.RequestApplicationRestart), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Failed);
+        result.Error.Should().Contain("not wired");
+    }
+
+    [Fact]
+    public async Task Server_owned_state_commands_acknowledge()
+    {
+        var exec = Make(out _, out _, out _, out _);
+        var result = await exec.ExecuteAsync(
+            Cmd("rn1", CommandType.RenamePrinter, """{"printerId":"abc12345","systemName":"X","displayName":"Counter"}"""), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Succeeded);
+        result.ResultJson.Should().Contain("server");
+    }
+
     /// <summary>Phase 3 — fake IQueueController for pause/resume command tests.</summary>
     private sealed class FakeQueueController : IQueueController
     {
@@ -387,7 +523,13 @@ public class CommandExecutorTests
 
         public IReadOnlyList<PrinterInfo> DiscoverPrinters() { DiscoverCalls++; return Printers; }
         public PrinterInfo? GetSelectedPrinter() => SelectedPrinter;
-        public Task SelectPrinterAsync(string printerFullName, CancellationToken ct = default) => Task.CompletedTask;
+        public string? LastSelected;
+        public Task SelectPrinterAsync(string printerFullName, CancellationToken ct = default)
+        {
+            LastSelected = printerFullName;
+            SelectedPrinter = Printers.FirstOrDefault(p => string.Equals(p.FullName, printerFullName, StringComparison.OrdinalIgnoreCase)) ?? SelectedPrinter;
+            return Task.CompletedTask;
+        }
         public Task<SpoolSubmission> SubmitAsync(PrintJobRecord job, CancellationToken ct = default)
         {
             SubmitCalls++;

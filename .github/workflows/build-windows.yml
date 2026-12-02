@@ -539,6 +539,20 @@ jobs:
           Copy-Item artifacts/README.txt "$env:GITHUB_WORKSPACE\artifacts\app\README.txt"
           Get-Content artifacts/README.txt
 
+      - name: Guard — distribution artifacts must come from a version tag (Incident D)
+        shell: pwsh
+        run: |
+          # Unified-device-control ADR-14.2: a run-numbered build (0.0.N) must
+          # NEVER become a distribution artifact — the 2026-12-01 incident
+          # shipped 0.0.326.0 to a user while the release was v1.0.1, and the
+          # updater flagged a false "update available". CI/PR builds keep
+          # 0.0.N for build identity, but packaging hard-fails on them.
+          if ($env:BUILD_VERSION -match '^0\.0\.\d+$') {
+            Write-Host "::error::BUILD_VERSION is '$env:BUILD_VERSION' (CI run-numbered). Distribution artifacts must be built from a v* tag. Tag the commit (e.g. v1.0.2) and push the tag to build a releasable package."
+            exit 1
+          }
+          Write-Host "BUILD_VERSION=$env:BUILD_VERSION passes the distribution guard."
+
       - name: Package publish directory into PrintEXE-vX.Y.Z-win-x64.zip
         id: package
         shell: pwsh

@@ -120,6 +120,24 @@ public interface IPrintShopBackend
     /// </summary>
     Task<HeartbeatResult> HeartbeatAsync(CancellationToken cancellationToken = default, string? printerName = null);
 
+    // ── Unified device control: desired-state configuration (ADR-10) ──
+
+    /// <summary>
+    /// GET /companion/device-config — pull desired config (device +
+    /// per-printer) + last-acked version. Raw JSON. Default interface method
+    /// so the existing test fakes (which never exercise desired-state)
+    /// keep compiling; the real backend implements it.
+    /// </summary>
+    Task<string> GetDeviceConfigRawAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement desired-config pull.");
+
+    /// <summary>
+    /// POST /companion/device-config/ack — report the applied desired-config
+    /// version (monotonic server-side). Default interface method (see above).
+    /// </summary>
+    Task AckDeviceConfigAsync(int appliedVersion, string? applyError = null, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement desired-config ack.");
+
     /// <summary>
     /// v1.0.2 (incident follow-up): UNAUTHENTICATED reachability probe —
     /// <c>GET {BaseUrl}/api/v1/ready</c> with a short timeout. Returns true

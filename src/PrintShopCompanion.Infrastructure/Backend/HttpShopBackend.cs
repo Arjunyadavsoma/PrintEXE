@@ -343,6 +343,9 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
             platform = platform ?? "windows",
             appVersion = appVersion ?? version,
             machineId,
+            // Unified device control: advertise the v2 command set so the
+            // server will issue the extended command types to THIS agent.
+            capabilities = Core.Models.CommandType.AdvertisedCapabilities,
         });
         var dto = await ReadEnvelopeAsync<RegisterAgentResponseDto>(resp, ct);
         return new DeviceToken

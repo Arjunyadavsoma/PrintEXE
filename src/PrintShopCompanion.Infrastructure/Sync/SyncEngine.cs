@@ -15,6 +15,7 @@ using PrintShopCompanion.Core.Services;
 public sealed class SyncEngine
 {
     private readonly IShopBackend _backend;
+    private readonly Core.Services.CloudWorkGate _cloudGate;
     private readonly IPrintShopBackend _printBackend;
     private readonly IPendingOpsQueue _pendingOps;
     private readonly ShopDataStore _store;
@@ -99,6 +100,13 @@ public sealed class SyncEngine
 
     public async Task SyncNowAsync(CancellationToken ct = default)
     {
+        // Incident C closure: stop cloud pulls after a confirmed auth verdict.
+        if (_cloudGate.IsBlocked)
+        {
+            _logger.LogDebug("Sync skipped — cloud work gated ({Reason})", _cloudGate.Reason);
+            _store.SetSyncError(_cloudGate.Reason ?? "credential-rejected");
+            return;
+        }
         bool wasOnline = _isOnline;
         try
         {
