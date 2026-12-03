@@ -805,6 +805,290 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         public string? CreatedAt { get; init; }
     }
 
+    /// <summary>
+    /// Unified shopkeeper M5: GET /api/v1/companion/reports/daily — the
+    /// daily reconciliation report (web Reports page parity). A shop without
+    /// the 'reports' entitlement answers report:null — mapped to a
+    /// plan-gated result, never an error. Same 401/403 classification as
+    /// the snapshot pull.
+    /// </summary>
+    public async Task<DailyReportResult> GetDailyReportAsync(string? date = null, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl(string.IsNullOrEmpty(date) ? "companion/reports/daily" : $"companion/reports/daily?date={Uri.EscapeDataString(date)}");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Companion reports: device token rejected");
+            throw await DeviceTokenRejectedAsync(resp, ct, "companion reports");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<CompanionReportDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d?.Report is null)
+        {
+            // Plan-gated (or shop missing) — a legal, non-error state.
+            return new DailyReportResult(Report: null, Reason: d?.Reason ?? "UNAVAILABLE");
+        }
+
+        var r = d.Report;
+        return new DailyReportResult(
+            Report: new DailyReport
+            {
+                Date = r.Date ?? "",
+                Timezone = r.Timezone ?? "Asia/Kolkata",
+                Summary = new DailyReportSummary(
+                    r.Summary?.TotalOrders ?? 0,
+                    r.Summary?.VerifiedPayments ?? 0,
+                    r.Summary?.PendingPayments ?? 0,
+                    r.Summary?.CancelledOrders ?? 0,
+                    (r.Summary?.ByStatus is { } by)
+                        ? by.ToDictionary(kv => kv.Key, kv => kv.Value)
+                        : new Dictionary<string, int>()),
+                Totals = new DailyReportTotals(
+                    r.Totals?.TotalOrderValue ?? "—",
+                    r.Totals?.VerifiedCollections ?? "—",
+                    r.Totals?.Outstanding ?? "—",
+                    r.Totals?.CancelledValue ?? "—",
+                    r.Totals?.TotalOrderValuePaise ?? 0,
+                    r.Totals?.VerifiedCollectionsPaise ?? 0,
+                    r.Totals?.OutstandingPaise ?? 0,
+                    r.Totals?.CancelledValuePaise ?? 0),
+                Orders = (r.Orders ?? new List<CompanionReportOrderDto>()).Select(o => new DailyReportOrder(
+                    Id: o.Id ?? "",
+                    TokenNumber: o.TokenNumber ?? "",
+                    Status: o.Status ?? "",
+                    TotalAmount: o.TotalAmount ?? "—",
+                    TotalAmountPaise: o.TotalAmountPaise ?? 0,
+                    PaymentVerified: o.PaymentVerified == true,
+                    PaymentUtr: o.PaymentUtr,
+                    PaidAt: DateTimeOffset.TryParse(o.PaidAt, out var paid) ? paid : null,
+                    CreatedAt: DateTimeOffset.TryParse(o.CreatedAt, out var created) ? created : DateTimeOffset.MinValue))
+                    .ToList(),
+            },
+            Reason: null);
+    }
+
+    /// <summary>
+    /// Unified shopkeeper M5: GET /api/v1/companion/pricing — the shop's
+    /// ACTIVE price rules + addons (read-only). Same 401/403 classification
+    /// as the snapshot pull.
+    /// </summary>
+    public async Task<CompanionPricing> GetPricingAsync(CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("companion/pricing");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Companion pricing: device token rejected");
+            throw await DeviceTokenRejectedAsync(resp, ct, "companion pricing");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<CompanionPricingDto>>(Json, ct);
+        var d = envelope?.Data?.Pricing;
+        if (d is null)
+        {
+            _logger.LogWarning("Companion pricing: no pricing in response");
+            throw new InvalidOperationException("Companion pricing response had no pricing");
+        }
+
+        return new CompanionPricing(
+            Rules: (d.Rules ?? new List<CompanionPriceRuleDto>()).Select(r => new PriceRuleEntry(
+                Id: r.Id ?? "",
+                PaperSize: r.PaperSize ?? "",
+                PaperType: r.PaperType ?? "",
+                ColorMode: r.ColorMode ?? "",
+                Sides: r.Sides ?? "",
+                Slabs: (r.Slabs ?? new List<CompanionSlabDto>()).Select(s => new PriceSlab(
+                    s.MinPages ?? 0, s.PerPagePaise ?? 0)).ToList(),
+                EffectiveFrom: DateTimeOffset.TryParse(r.EffectiveFrom, out var from) ? from : DateTimeOffset.MinValue))
+                .ToList(),
+            Addons: (d.Addons ?? new List<CompanionAddonDto>()).Select(a => new AddonEntry(
+                Id: a.Id ?? "",
+                Kind: a.Kind ?? "",
+                Label: a.Label ?? "",
+                PricePaise: a.PricePaise ?? 0,
+                PricingUnit: a.PricingUnit ?? ""))
+                .ToList());
+    }
+
+    private sealed class CompanionReportDto
+    {
+        [JsonPropertyName("report")]
+        public CompanionReportInnerDto? Report { get; init; }
+
+        [JsonPropertyName("reason")]
+        public string? Reason { get; init; }
+    }
+
+    private sealed class CompanionReportInnerDto
+    {
+        [JsonPropertyName("date")]
+        public string? Date { get; init; }
+
+        [JsonPropertyName("timezone")]
+        public string? Timezone { get; init; }
+
+        [JsonPropertyName("summary")]
+        public CompanionReportSummaryDto? Summary { get; init; }
+
+        [JsonPropertyName("totals")]
+        public CompanionReportTotalsDto? Totals { get; init; }
+
+        [JsonPropertyName("orders")]
+        public List<CompanionReportOrderDto>? Orders { get; init; }
+    }
+
+    private sealed class CompanionReportSummaryDto
+    {
+        [JsonPropertyName("totalOrders")]
+        public int? TotalOrders { get; init; }
+
+        [JsonPropertyName("verifiedPayments")]
+        public int? VerifiedPayments { get; init; }
+
+        [JsonPropertyName("pendingPayments")]
+        public int? PendingPayments { get; init; }
+
+        [JsonPropertyName("cancelledOrders")]
+        public int? CancelledOrders { get; init; }
+
+        [JsonPropertyName("byStatus")]
+        public Dictionary<string, int>? ByStatus { get; init; }
+    }
+
+    private sealed class CompanionReportTotalsDto
+    {
+        [JsonPropertyName("totalOrderValue")]
+        public string? TotalOrderValue { get; init; }
+
+        [JsonPropertyName("verifiedCollections")]
+        public string? VerifiedCollections { get; init; }
+
+        [JsonPropertyName("outstanding")]
+        public string? Outstanding { get; init; }
+
+        [JsonPropertyName("cancelledValue")]
+        public string? CancelledValue { get; init; }
+
+        [JsonPropertyName("totalOrderValuePaise")]
+        public long? TotalOrderValuePaise { get; init; }
+
+        [JsonPropertyName("verifiedCollectionsPaise")]
+        public long? VerifiedCollectionsPaise { get; init; }
+
+        [JsonPropertyName("outstandingPaise")]
+        public long? OutstandingPaise { get; init; }
+
+        [JsonPropertyName("cancelledValuePaise")]
+        public long? CancelledValuePaise { get; init; }
+    }
+
+    private sealed class CompanionReportOrderDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("tokenNumber")]
+        public string? TokenNumber { get; init; }
+
+        [JsonPropertyName("status")]
+        public string? Status { get; init; }
+
+        [JsonPropertyName("totalAmount")]
+        public string? TotalAmount { get; init; }
+
+        [JsonPropertyName("totalAmountPaise")]
+        public long? TotalAmountPaise { get; init; }
+
+        [JsonPropertyName("paymentVerified")]
+        public bool? PaymentVerified { get; init; }
+
+        [JsonPropertyName("paymentUtr")]
+        public string? PaymentUtr { get; init; }
+
+        [JsonPropertyName("paidAt")]
+        public string? PaidAt { get; init; }
+
+        [JsonPropertyName("createdAt")]
+        public string? CreatedAt { get; init; }
+    }
+
+    private sealed class CompanionPricingDto
+    {
+        [JsonPropertyName("pricing")]
+        public CompanionPricingInnerDto? Pricing { get; init; }
+    }
+
+    private sealed class CompanionPricingInnerDto
+    {
+        [JsonPropertyName("rules")]
+        public List<CompanionPriceRuleDto>? Rules { get; init; }
+
+        [JsonPropertyName("addons")]
+        public List<CompanionAddonDto>? Addons { get; init; }
+    }
+
+    private sealed class CompanionPriceRuleDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("paperSize")]
+        public string? PaperSize { get; init; }
+
+        [JsonPropertyName("paperType")]
+        public string? PaperType { get; init; }
+
+        [JsonPropertyName("colorMode")]
+        public string? ColorMode { get; init; }
+
+        [JsonPropertyName("sides")]
+        public string? Sides { get; init; }
+
+        [JsonPropertyName("slabs")]
+        public List<CompanionSlabDto>? Slabs { get; init; }
+
+        [JsonPropertyName("effectiveFrom")]
+        public string? EffectiveFrom { get; init; }
+    }
+
+    private sealed class CompanionSlabDto
+    {
+        [JsonPropertyName("minPages")]
+        public int? MinPages { get; init; }
+
+        [JsonPropertyName("perPagePaise")]
+        public long? PerPagePaise { get; init; }
+    }
+
+    private sealed class CompanionAddonDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("kind")]
+        public string? Kind { get; init; }
+
+        [JsonPropertyName("label")]
+        public string? Label { get; init; }
+
+        [JsonPropertyName("pricePaise")]
+        public long? PricePaise { get; init; }
+
+        [JsonPropertyName("pricingUnit")]
+        public string? PricingUnit { get; init; }
+    }
+
     private sealed class ShopSnapshotDeltaDto
     {
         [JsonPropertyName("shop")]

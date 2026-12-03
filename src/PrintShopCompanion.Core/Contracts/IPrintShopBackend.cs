@@ -189,6 +189,27 @@ public interface IPrintShopBackend
     Task<ShopDevicesResult> GetShopDevicesAsync(CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This backend does not implement the shop-devices surface.");
 
+    // ── Unified shopkeeper program (M5): reports + pricing read surfaces ──
+
+    /// <summary>
+    /// GET /companion/reports/daily?date= — the daily reconciliation report
+    /// (same aggregate as the web dashboard's Reports page; timezone-safe in
+    /// the SHOP's timezone; verified revenue = paidAt + paymentTxnId only).
+    /// A shop without the 'reports' entitlement returns a null report with
+    /// reason ENTITLEMENT_REQUIRED — never an error (the snapshot's
+    /// analytics precedent). Default interface method (ADR-10 pattern).
+    /// </summary>
+    Task<DailyReportResult> GetDailyReportAsync(string? date = null, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement the reports surface.");
+
+    /// <summary>
+    /// GET /companion/pricing — the shop's ACTIVE price rules + addons
+    /// (read-only; editing pricing is a shopkeeper action on the web
+    /// dashboard). Default interface method (ADR-10 pattern).
+    /// </summary>
+    Task<CompanionPricing> GetPricingAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement the pricing surface.");
+
     /// <summary>
     /// POST /companion/device-config/ack — report the applied desired-config
     /// version (monotonic server-side). Default interface method (see above).

@@ -195,6 +195,9 @@ public partial class App : Application
                     services.AddTransient<LoginViewModel>();
                     services.AddTransient<OverviewViewModel>();
                     services.AddTransient<OrdersViewModel>();
+                    services.AddTransient<CustomersViewModel>();
+                    services.AddTransient<ReportsViewModel>();
+                    services.AddTransient<PricingViewModel>();
                     services.AddTransient<PrintersViewModel>();
                     services.AddTransient<DevicesViewModel>();
                     services.AddTransient<NotificationsViewModel>();
@@ -207,6 +210,9 @@ public partial class App : Application
                     services.AddTransient<LoginView>();
                     services.AddTransient<OverviewView>();
                     services.AddTransient<OrdersView>();
+                    services.AddTransient<CustomersView>();
+                    services.AddTransient<ReportsView>();
+                    services.AddTransient<PricingView>();
                     services.AddTransient<PrintersView>();
                     services.AddTransient<DevicesView>();
                     services.AddTransient<NotificationsView>();

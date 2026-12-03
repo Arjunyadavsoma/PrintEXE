@@ -123,7 +123,7 @@ public partial class MainWindow : Window
         //      (WPF returns the UnsetValue sentinel object) leaves the
         //      button's XAML-assigned style in place instead of crashing.
         var navHighlight = current == "OrderDetails" ? "Orders" : current;
-        foreach (var name in new[] { "Overview", "Orders", "PrintQueue", "Printers", "Devices", "SyncCenter", "Notifications", "Diagnostics", "Settings" })
+        foreach (var name in new[] { "Overview", "Orders", "Customers", "PrintQueue", "Printers", "Devices", "SyncCenter", "Notifications", "Reports", "Pricing", "Diagnostics", "Settings" })
         {
             var btn = FindName("Nav" + name) as Button;
             if (btn == null) continue;
@@ -153,11 +153,14 @@ public partial class MainWindow : Window
             "Login" => _services.GetRequiredService<LoginView>(),
             "Overview" => _services.GetRequiredService<OverviewView>(),
             "Orders" => _services.GetRequiredService<OrdersView>(),
+            "Customers" => _services.GetRequiredService<CustomersView>(),
             "PrintQueue" => _services.GetRequiredService<PrintQueueView>(),
             "Printers" => _services.GetRequiredService<PrintersView>(),
             "Devices" => _services.GetRequiredService<DevicesView>(),
             "SyncCenter" => _services.GetRequiredService<SyncCenterView>(),
             "Notifications" => _services.GetRequiredService<NotificationsView>(),
+            "Reports" => _services.GetRequiredService<ReportsView>(),
+            "Pricing" => _services.GetRequiredService<PricingView>(),
             "Diagnostics" => _services.GetRequiredService<DiagnosticsView>(),
             "DeviceLink" => _services.GetRequiredService<DeviceLinkView>(),
             "Settings" => _services.GetRequiredService<SettingsView>(),

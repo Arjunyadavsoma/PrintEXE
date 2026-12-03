@@ -214,3 +214,151 @@ public sealed class CompanionSurfacesHttpContractTests : IDisposable
         Assert.Equal("New order", malformed.Describe()); // falls back to the label, never throws
     }
 }
+
+// ── M5: reports + pricing surfaces ─────────────────────────────────
+
+public sealed class CompanionM5SurfacesHttpContractTests : IDisposable
+{
+    private readonly FakeLinkServer _server = new();
+    private readonly string _root;
+    private readonly HttpShopBackend _shop;
+    private readonly HttpPrintShopBackend _print;
+
+    public CompanionM5SurfacesHttpContractTests()
+    {
+        _server.StartAsync().GetAwaiter().GetResult();
+        _root = Path.Combine(Path.GetTempPath(), "psh-m5-surfaces-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_root);
+
+        _shop = new HttpShopBackend(
+            new HttpClient(),
+            new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = _server.BaseUrl }),
+            NullLogger<HttpShopBackend>.Instance);
+        _print = new HttpPrintShopBackend(
+            new HttpClient(),
+            new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = _server.BaseUrl }),
+            NullLogger<HttpPrintShopBackend>.Instance,
+            layout: new LocalStorageLayout(
+                Options.Create(new StorageOptions
+                {
+                    DeviceTokenPath = Path.Combine(_root, "Security", "device.dat"),
+                }),
+                legacyRootOverride: Path.Combine(_root, "legacy"),
+                rootOverride: _root),
+            printerOpts: null);
+    }
+
+    public void Dispose()
+    {
+        _shop.Dispose();
+        _print.Dispose();
+        _server.Dispose();
+        try { Directory.Delete(_root, recursive: true); } catch { /* best-effort */ }
+    }
+
+    private async Task PairDeviceAsync(string machineId)
+    {
+        await _shop.LoginAsync(FakeLinkServer.TestEmail, FakeLinkServer.TestPassword);
+        var token = await _shop.RegisterDeviceForLinkAsync(
+            "Front PC", machineId: machineId, platform: "windows", appVersion: "1.0.3");
+        await _print.PairWithDeviceTokenAsync(token.Token);
+    }
+
+    [Fact]
+    public async Task GetDailyReportAsync_maps_the_aggregate_and_orders()
+    {
+        await PairDeviceAsync("machine-m5-report-001");
+
+        var result = await _print.GetDailyReportAsync();
+
+        Assert.NotNull(result.Report);
+        Assert.Null(result.Reason);
+        Assert.Equal(FakeLinkServer.SampleReportDate, result.Report.Date);
+        Assert.Equal("Asia/Kolkata", result.Report.Timezone);
+        Assert.Equal(3, result.Report.Summary.TotalOrders);
+        Assert.Equal(1, result.Report.Summary.VerifiedPayments);
+        Assert.Equal(10000, result.Report.Totals.VerifiedCollectionsPaise);
+        Assert.Equal(5000, result.Report.Totals.OutstandingPaise);
+
+        Assert.Equal(3, result.Report.Orders.Count);
+        var verified = result.Report.Orders.Single(o => o.Id == "o-1");
+        Assert.True(verified.PaymentVerified);
+        var utrRow = result.Report.Orders.Single(o => o.Id == "o-2");
+        Assert.False(utrRow.PaymentVerified); // a UTR is never verified revenue
+        Assert.Equal("UTR777", utrRow.PaymentUtr);
+    }
+
+    [Fact]
+    public async Task GetDailyReportAsync_maps_entitlement_gating_to_a_null_report_not_an_error()
+    {
+        await PairDeviceAsync("machine-m5-report-002");
+        _server.ReportsEntitled = false;
+
+        var result = await _print.GetDailyReportAsync();
+
+        Assert.Null(result.Report);
+        Assert.Equal("ENTITLEMENT_REQUIRED", result.Reason);
+    }
+
+    [Fact]
+    public async Task GetDailyReportAsync_throws_DeviceTokenRejected_after_revocation()
+    {
+        await PairDeviceAsync("machine-m5-report-003");
+        await _print.GetDailyReportAsync(); // works while paired
+
+        using (var http = new HttpClient())
+        {
+            var session = await _server.SignInAccountAsync(http);
+            using var req = new HttpRequestMessage(HttpMethod.Delete, $"{_server.BaseUrl}/api/v1/agents/{_print.ServerAgentId}");
+            req.Headers.Authorization = new("Bearer", session.AccessToken);
+            using var resp = await http.SendAsync(req);
+            Assert.True(resp.IsSuccessStatusCode);
+        }
+
+        await Assert.ThrowsAsync<DeviceTokenRejectedException>(() => _print.GetDailyReportAsync());
+    }
+
+    [Fact]
+    public async Task GetPricingAsync_maps_active_rules_and_addons()
+    {
+        await PairDeviceAsync("machine-m5-pricing-001");
+
+        var pricing = await _print.GetPricingAsync();
+
+        var rule = Assert.Single(pricing.Rules);
+        Assert.Equal("A4", rule.PaperSize);
+        Assert.Equal("PLAIN", rule.PaperType);
+        Assert.Equal("BW", rule.ColorMode);
+        Assert.Equal("SINGLE", rule.Sides);
+        var slab = Assert.Single(rule.Slabs);
+        Assert.Equal(1, slab.MinPages);
+        Assert.Equal(200, slab.PerPagePaise);
+
+        var addon = Assert.Single(pricing.Addons);
+        Assert.Equal("Staple", addon.Label);
+        Assert.Equal(500, addon.PricePaise);
+        Assert.Equal("PER_ORDER", addon.PricingUnit);
+
+        // Display helpers the Pricing table binds.
+        Assert.Contains("/page", rule.SlabPriceLine);
+        Assert.Contains("₹", addon.PriceFormatted);
+    }
+
+    [Fact]
+    public async Task GetPricingAsync_throws_DeviceTokenRejected_after_revocation()
+    {
+        await PairDeviceAsync("machine-m5-pricing-002");
+        await _print.GetPricingAsync(); // works while paired
+
+        using (var http = new HttpClient())
+        {
+            var session = await _server.SignInAccountAsync(http);
+            using var req = new HttpRequestMessage(HttpMethod.Delete, $"{_server.BaseUrl}/api/v1/agents/{_print.ServerAgentId}");
+            req.Headers.Authorization = new("Bearer", session.AccessToken);
+            using var resp = await http.SendAsync(req);
+            Assert.True(resp.IsSuccessStatusCode);
+        }
+
+        await Assert.ThrowsAsync<DeviceTokenRejectedException>(() => _print.GetPricingAsync());
+    }
+}

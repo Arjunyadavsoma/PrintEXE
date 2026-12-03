@@ -347,7 +347,100 @@ public sealed class FakeLinkServer : IDisposable
                 });
             }
         });
+
+        // ── GET /api/v1/companion/reports/daily (DEVICE-token, M5) ─────
+        // Mirrors the production SaaS route: entitlement-gated to report:null
+        // (the snapshot's analytics precedent — never an error).
+        _app.MapGet("/api/v1/companion/reports/daily", (HttpRequest req) =>
+        {
+            var agent = DeviceByToken(req);
+            if (agent is null)
+                return Err(401, "DEVICE_TOKEN_INVALID", "Unknown device token");
+            if (!agent.IsEnabled)
+                return Err(403, "DEVICE_DISABLED", "DEVICE_DISABLED: This device has been disabled by the shopkeeper.");
+
+            lock (_lock)
+            {
+                if (!ReportsEntitled)
+                    return Envelope(new { report = (object?)null, reason = "ENTITLEMENT_REQUIRED" });
+
+                return Envelope(new
+                {
+                    report = new
+                    {
+                        date = SampleReportDate,
+                        timezone = "Asia/Kolkata",
+                        summary = new
+                        {
+                            totalOrders = 3,
+                            verifiedPayments = 1,
+                            pendingPayments = 1,
+                            cancelledOrders = 1,
+                            byStatus = new Dictionary<string, int> { ["paid"] = 1, ["awaiting_payment"] = 1, ["cancelled"] = 1 },
+                        },
+                        totals = new
+                        {
+                            totalOrderValue = "₹170.00",
+                            verifiedCollections = "₹100.00",
+                            outstanding = "₹50.00",
+                            cancelledValue = "₹20.00",
+                            totalOrderValuePaise = 17000L,
+                            verifiedCollectionsPaise = 10000L,
+                            outstandingPaise = 5000L,
+                            cancelledValuePaise = 2000L,
+                        },
+                        orders = new object[]
+                        {
+                            new { id = "o-1", tokenNumber = "12", status = "paid", totalAmount = "₹100.00", totalAmountPaise = 10000L, paymentVerified = true, paymentUtr = (string?)null, paidAt = (DateTimeOffset?)DateTimeOffset.UtcNow, createdAt = DateTimeOffset.UtcNow },
+                            new { id = "o-2", tokenNumber = "13", status = "awaiting_payment", totalAmount = "₹50.00", totalAmountPaise = 5000L, paymentVerified = false, paymentUtr = (string?)"UTR777", paidAt = (DateTimeOffset?)null, createdAt = DateTimeOffset.UtcNow },
+                            new { id = "o-3", tokenNumber = "14", status = "cancelled", totalAmount = "₹20.00", totalAmountPaise = 2000L, paymentVerified = false, paymentUtr = (string?)null, paidAt = (DateTimeOffset?)null, createdAt = DateTimeOffset.UtcNow },
+                        },
+                    },
+                });
+            }
+        });
+
+        // ── GET /api/v1/companion/pricing (DEVICE-token, M5) ───────────
+        // ACTIVE rules + addons only (the production route filters the same way).
+        _app.MapGet("/api/v1/companion/pricing", (HttpRequest req) =>
+        {
+            var agent = DeviceByToken(req);
+            if (agent is null)
+                return Err(401, "DEVICE_TOKEN_INVALID", "Unknown device token");
+            if (!agent.IsEnabled)
+                return Err(403, "DEVICE_DISABLED", "DEVICE_DISABLED: This device has been disabled by the shopkeeper.");
+
+            lock (_lock)
+            {
+                return Envelope(new
+                {
+                    pricing = new
+                    {
+                        rules = new object[]
+                        {
+                            new
+                            {
+                                id = "rule-1", paperSize = "A4", paperType = "PLAIN",
+                                colorMode = "BW", sides = "SINGLE",
+                                slabs = new object[] { new { minPages = 1, perPagePaise = 200L } },
+                                effectiveFrom = DateTimeOffset.UtcNow,
+                            },
+                        },
+                        addons = new object[]
+                        {
+                            new { id = "addon-1", kind = "staple", label = "Staple", pricePaise = 500L, pricingUnit = "PER_ORDER" },
+                        },
+                    },
+                });
+            }
+        });
     }
+
+    /// <summary>Toggle the 'reports' entitlement (default ON; the not-entitled path returns report:null).</summary>
+    public bool ReportsEntitled { get; set; } = true;
+
+    /// <summary>The date the sample report aggregate is stamped with.</summary>
+    public const string SampleReportDate = "2026-12-03";
 
     /// <summary>Unified-shopkeeper M2: seed a notification row (tests control the stream).</summary>
     public void AddNotification(string id, string kind, string? orderId, object? payload, DateTimeOffset? readAt, DateTimeOffset createdAt)
