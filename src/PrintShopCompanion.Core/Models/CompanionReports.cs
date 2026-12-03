@@ -82,7 +82,7 @@ public sealed record PriceRuleEntry(
         : $"{Presentation.Rupees.Format(Slabs[0].PerPagePaise)}/page{(Slabs.Count > 1 ? "+" : "")}";
 }
 
-public sealed record PriceSlab(int MinPages, int PerPagePaise);
+public sealed record PriceSlab(int MinPages, long PerPagePaise);
 
 public sealed record AddonEntry(
     string Id,
