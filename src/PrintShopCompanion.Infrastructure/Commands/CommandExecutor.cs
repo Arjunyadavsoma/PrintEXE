@@ -148,9 +148,9 @@ public sealed class CommandExecutor
                 var t when t == CommandType.RestartCloudConnection => await RestartCloudConnectionAsync(command, ct),
                 var t when t == CommandType.RequestApplicationRestart => await RequestApplicationRestartAsync(command, ct),
                 var t when t == CommandType.RenameDevice || t == CommandType.RenamePrinter
-                    => ServerOwnedStateAsync(command),
+                    => await ServerOwnedStateAsync(command),
                 var t when t == CommandType.EnablePrinter || t == CommandType.DisablePrinter
-                    => ServerOwnedStateAsync(command),
+                    => await ServerOwnedStateAsync(command),
                 var t when t == CommandType.ApplyPrinterConfiguration => await ApplyPrinterConfigurationAsync(command, ct),
                 _ => Failed(command.Id, $"Unmapped command type '{command.CommandType}' (allowlist passed but no handler)."),
             };
@@ -799,7 +799,7 @@ public sealed class CommandExecutor
         pending = jobs.Count(j => j.Status == JobStatus.Pending),
         downloading = jobs.Count(j => j.Status == JobStatus.Downloading),
         rendering = jobs.Count(j => j.Status == JobStatus.Rendering),
-        printing = jobs.Count(j => j.Status == JobStatus.Printing),
+        printing = jobs.Count(j => j.Status == JobStatus.Spooled),
         uncertain = jobs.Count(j => j.Status is JobStatus.UncertainSpooled or JobStatus.OutcomeUnknown),
         terminal = jobs.Count(j => j.Status is JobStatus.Printed or JobStatus.ReportedPrinted
             or JobStatus.Failed or JobStatus.Cancelled),

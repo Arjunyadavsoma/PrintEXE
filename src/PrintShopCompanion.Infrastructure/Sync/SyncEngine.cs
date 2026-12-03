@@ -37,12 +37,14 @@ public sealed class SyncEngine
         IPrintShopBackend printBackend,
         IPendingOpsQueue pendingOps,
         ShopDataStore store,
+        Core.Services.CloudWorkGate cloudGate,
         ILogger<SyncEngine> logger)
     {
         _backend = backend;
         _printBackend = printBackend;
         _pendingOps = pendingOps;
         _store = store;
+        _cloudGate = cloudGate;
         _logger = logger;
     }
 

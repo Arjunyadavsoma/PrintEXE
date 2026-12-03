@@ -39,6 +39,7 @@ public sealed class PrinterSyncService
     public PrinterSyncService(
         IPrinterService printers,
         IPrintShopBackend backend,
+        Core.Services.CloudWorkGate cloudGate,
         ILogger<PrinterSyncService> logger)
     {
         _printers = printers;
