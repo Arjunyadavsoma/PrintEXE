@@ -213,6 +213,11 @@ public sealed class WindowsRuntimeSecurityTests
             Session = new PrintShopCompanion.Core.Models.ShopSession
             {
                 AccessToken = "at", RefreshToken = "rt", ExpiresIn = 900,
+                AccessExpiresAt = DateTimeOffset.UtcNow.AddMinutes(15),
+                User = new PrintShopCompanion.Core.Models.ShopkeeperUser
+                {
+                    Id = "user-1", Email = "owner@test", Role = "owner", ShopId = "shop-1",
+                },
             },
             MachineId = "machine-abc",
         }, CancellationToken.None);
@@ -269,6 +274,11 @@ public sealed class WindowsRuntimeSecurityTests
             Session = new PrintShopCompanion.Core.Models.ShopSession
             {
                 AccessToken = "at2", RefreshToken = "rt2", ExpiresIn = 900,
+                AccessExpiresAt = DateTimeOffset.UtcNow.AddMinutes(15),
+                User = new PrintShopCompanion.Core.Models.ShopkeeperUser
+                {
+                    Id = "user-2", Email = "owner@test", Role = "owner", ShopId = "shop-1",
+                },
             },
         }, CancellationToken.None);
 

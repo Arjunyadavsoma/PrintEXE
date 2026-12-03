@@ -91,14 +91,24 @@ public interface IPrintShopBackend
     /// </summary>
     Task<ShopSyncDelta> GetShopSnapshotDeltaAsync(long? cursor, CancellationToken cancellationToken = default)
     {
-        return GetShopSnapshotAsync(cancellationToken).ContinueWith(t => new ShopSyncDelta
+        return GetShopSnapshotDeltaDefaultAsync(cursor, cancellationToken);
+    }
+
+    /// <summary>Default implementation core — async/await (NOT ContinueWith)
+    /// so the implementation's exception types propagate EXACTLY (a
+    /// ContinueWith would wrap a DeviceTokenRejectedException in
+    /// AggregateException and defeat the SyncEngine's catch classification).</summary>
+    private async Task<ShopSyncDelta> GetShopSnapshotDeltaDefaultAsync(long? cursor, CancellationToken cancellationToken)
+    {
+        var snapshot = await GetShopSnapshotAsync(cancellationToken).ConfigureAwait(false);
+        return new ShopSyncDelta
         {
             IsFull = true,
             Cursor = 0,
-            ShopName = t.Result.ShopName,
-            Analytics = t.Result.Analytics,
-            Orders = t.Result.Orders,
-        }, TaskScheduler.Default);
+            ShopName = snapshot.ShopName,
+            Analytics = snapshot.Analytics,
+            Orders = snapshot.Orders,
+        };
     }
 
     /// <summary>
