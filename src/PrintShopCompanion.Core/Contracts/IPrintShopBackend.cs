@@ -78,6 +78,30 @@ public interface IPrintShopBackend
     Task<ShopSnapshot> GetShopSnapshotAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Unified device control (ADR-15.5 client delta sync): cursor-aware
+    /// snapshot pull — <c>GET /companion/shop-snapshot?cursor=R</c>. Pass a
+    /// null cursor (or 0 before the first full pull) for a full snapshot.
+    /// The SERVER decides delta-vs-full (outbox gap detection); a
+    /// <see cref="ShopSyncDelta.IsFull"/> response tells the client to
+    /// replace state wholesale and adopt the new cursor. Delta failures
+    /// should reset the client cursor (full pull self-heals next tick).
+    /// <para>Default implementation: full snapshot with cursor 0 (backends
+    /// without delta support — and unit-test fakes — keep compiling and
+    /// behave exactly like <see cref="GetShopSnapshotAsync"/>.</para>
+    /// </summary>
+    Task<ShopSyncDelta> GetShopSnapshotDeltaAsync(long? cursor, CancellationToken cancellationToken = default)
+    {
+        return GetShopSnapshotAsync(cancellationToken).ContinueWith(t => new ShopSyncDelta
+        {
+            IsFull = true,
+            Cursor = 0,
+            ShopName = t.Result.ShopName,
+            Analytics = t.Result.Analytics,
+            Orders = t.Result.Orders,
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>
     /// v1 contract §6 — fetch pending remote commands for this device.
     /// <c>GET /api/v1/companion/commands</c>. The backend returns only
     /// commands with <c>status='requested'</c> AND <c>expiresAt &gt; now</c>.

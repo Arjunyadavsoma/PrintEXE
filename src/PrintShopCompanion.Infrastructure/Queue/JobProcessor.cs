@@ -58,8 +58,17 @@ public sealed class JobProcessor : IQueueController
     private volatile bool _paused;
     private readonly object _pauseLock = new();
 
+    // Unified device control (ADR-14.4 safe-restart guard): true while a job
+    // is actively being processed (download → spooler submission → confirm
+    // loop). The App's request_application_restart host hook refuses to
+    // restart mid-print when this is set.
+    private volatile bool _processing;
+
     /// <summary>True while the processor is paused (won't dequeue new jobs). In-flight jobs finish.</summary>
     public bool IsPaused => _paused;
+
+    /// <summary>True while a print job is in flight (ADR-14.4 safe-restart guard).</summary>
+    public bool IsProcessing => _processing;
 
     /// <summary>
     /// Phase F (brief §C) — pause job processing. Cooperative: the current
@@ -178,9 +187,14 @@ public sealed class JobProcessor : IQueueController
                 await _concurrency.WaitAsync(ct);
                 try
                 {
+                    _processing = true;
                     await ProcessOneAsync(ct);
                 }
-                finally { _concurrency.Release(); }
+                finally
+                {
+                    _processing = false;
+                    _concurrency.Release();
+                }
                 _retryPolicy.OnSuccess();
                 _recovery.MarkHealthy();
             }

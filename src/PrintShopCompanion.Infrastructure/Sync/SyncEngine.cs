@@ -25,6 +25,13 @@ public sealed class SyncEngine
     private bool _isOnline = true;
     private DateTimeOffset _lastSyncTime = DateTimeOffset.MinValue;
 
+    // ── Unified device control (ADR-15.5 client delta sync) ──
+    // In-memory cursor over the server's per-shop monotonic rev. null = no
+    // cursor yet (next pull is a full snapshot; it establishes the cursor).
+    // On ANY delta failure we reset it — the next tick's full pull self-heals
+    // (never trust a gap; re-request the index — research §4.8).
+    private long? _deviceSyncCursor;
+
     public event Action<bool>? OnlineStatusChanged;
     public event Action? SyncCompleted;
 
@@ -155,15 +162,10 @@ public sealed class SyncEngine
 
             try
             {
-                var snapshot = await _printBackend.GetShopSnapshotAsync(ct);
-                _store.ApplyShopSnapshot(snapshot.ShopName, snapshot.Analytics, snapshot.Orders,
-                    devices: null, authenticated: false);
+                await PullDeviceSnapshotDeltaAsync(ct);
                 _lastSyncTime = DateTimeOffset.UtcNow;
                 _store.SetSyncState(true, _lastSyncTime);
                 _store.SetSyncError(null);
-                _logger.LogInformation(
-                    "Device shop-snapshot synced: {OrderCount} order(s) applied",
-                    snapshot.Orders.Count);
                 SyncCompleted?.Invoke();
             }
             catch (DeviceTokenRejectedException)
@@ -188,8 +190,12 @@ public sealed class SyncEngine
                 // exception message; tokens never appear in exception text —
                 // they travel in headers, which are never logged). Existing
                 // orders are preserved; the last-sync error surfaces in the UI.
+                // Delta sync: drop the cursor so the next tick takes a FULL
+                // snapshot (self-heal — a delta failure never leaves the
+                // client stuck on a stale rev).
+                _deviceSyncCursor = null;
                 _logger.LogWarning(ex,
-                    "Device shop-snapshot pull failed (will retry next tick; last-known data preserved)");
+                    "Device shop-snapshot pull failed (will retry next tick with a full snapshot; last-known data preserved)");
                 _store.SetSyncError("snapshot-failed");
             }
             return;
@@ -278,6 +284,61 @@ public sealed class SyncEngine
         // surface it honestly rather than claiming a clean sync.
         var partialFailure = shopName is null || orders is null || analytics is null || devices is null;
         _store.SetSyncError(partialFailure ? "snapshot-failed" : null);
+    }
+
+    /// <summary>
+    /// Unified device control (ADR-15.5 client delta sync): the paired-agent
+    /// device path now rides the server's rev-cursor outbox. First pull (or
+    /// after any failure) = full snapshot, which establishes the cursor;
+    /// subsequent pulls request only the events since that rev. The SERVER
+    /// decides delta-vs-full (gap detection on the retention window) — a
+    /// full response replaces local state wholesale. `hasMore` batches are
+    /// paged through immediately (bounded) so a long-offline device catches
+    /// up in one tick instead of one batch per 15s.
+    /// </summary>
+    private async Task PullDeviceSnapshotDeltaAsync(CancellationToken ct)
+    {
+        const int maxBatchesPerTick = 5;
+        for (var batch = 0; ; batch++)
+        {
+            var delta = await _printBackend.GetShopSnapshotDeltaAsync(_deviceSyncCursor, ct);
+
+            if (delta.IsFull)
+            {
+                _store.ApplyShopSnapshot(delta.ShopName, delta.Analytics, delta.Orders,
+                    devices: null, authenticated: false);
+                _deviceSyncCursor = delta.Cursor;
+                _logger.LogInformation(
+                    "Device shop-snapshot synced (FULL): {OrderCount} order(s), cursor {Cursor}",
+                    delta.Orders?.Count ?? 0, delta.Cursor);
+                if (!delta.HasMore) return;
+            }
+            else
+            {
+                var upserts = delta.Changes
+                    .Where(c => c.Kind == "order.updated" && c.Order is not null)
+                    .Select(c => c.Order!)
+                    .ToList();
+                var deletes = delta.Changes
+                    .Where(c => c.Kind == "order.deleted")
+                    .Select(c => c.EntityId)
+                    .ToList();
+                _store.ApplyOrderDelta(upserts, deletes);
+                _deviceSyncCursor = delta.Cursor;
+                _logger.LogInformation(
+                    "Device shop-snapshot synced (DELTA): {Upsert} upsert(s), {Delete} delete(s), cursor {Cursor}",
+                    upserts.Count, deletes.Count, delta.Cursor);
+                if (!delta.HasMore) return;
+            }
+
+            if (batch + 1 >= maxBatchesPerTick)
+            {
+                // Bounded catch-up: stop paging this tick; the next 15s tick
+                // continues from the advanced cursor.
+                _logger.LogInformation("Device delta catch-up reached the per-tick batch bound — continuing next tick from cursor {Cursor}", _deviceSyncCursor);
+                return;
+            }
+        }
     }
 }
 

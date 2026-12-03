@@ -562,6 +562,138 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     }
 
     /// <summary>
+    /// Unified device control (ADR-15.5 client delta sync): cursor-aware
+    /// snapshot pull — <c>GET /companion/shop-snapshot?cursor=R</c>. The
+    /// server answers delta mode (<c>{delta:true, cursor, hasMore, changes}</c>)
+    /// when the cursor is inside the retained outbox window, or a full
+    /// snapshot (<c>{full:true, orders, analytics, cursor}</c>) otherwise
+    /// (first pull, pruned window, future cursor) — the client replaces its
+    /// state wholesale on full. Same 401/403 classification as the plain
+    /// snapshot pull (DeviceTokenRejectedException / DeviceDisabledException).
+    /// </summary>
+    public async Task<ShopSyncDelta> GetShopSnapshotDeltaAsync(long? cursor, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl(cursor is { } c && c > 0
+            ? $"companion/shop-snapshot?cursor={c}"
+            : "companion/shop-snapshot");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Shop snapshot (cursor {Cursor}): device token rejected", cursor);
+            throw await DeviceTokenRejectedAsync(resp, ct, "shop snapshot delta");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<ShopSnapshotDeltaDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d?.Shop is null)
+        {
+            _logger.LogWarning("Shop snapshot delta: no shop in response");
+            throw new InvalidOperationException("Shop snapshot delta response had no shop");
+        }
+
+        // Capture the shop identity exactly like the plain snapshot pull
+        // (a paste-token-paired device learns its REAL shop here).
+        if (_shop is null || _shop.Id == "" || _shop.Name == "(validating...)" || _shop.Name == "(restored — shop name pending first sync)")
+        {
+            var o = _opts.CurrentValue;
+            _shop = new ShopInfo
+            {
+                Id = d.Shop.Id,
+                Slug = d.Shop.Slug,
+                Name = d.Shop.Name,
+                BaseUrl = new Uri(o.BaseUrl),
+                ApiBasePath = o.ApiBasePath,
+            };
+        }
+        TryUpdatePairingMetadata(shopId: d.Shop.Id, shopName: d.Shop.Name, verified: true);
+
+        // Full mode (explicit flag or anything that is not a clean delta).
+        if (d.Delta != true)
+        {
+            return new ShopSyncDelta
+            {
+                IsFull = true,
+                Cursor = d.Cursor ?? 0,
+                ShopName = d.Shop.Name,
+                Analytics = d.Analytics is null ? null : HttpShopBackend.MapAnalytics(d.Analytics),
+                Orders = (d.Orders ?? new List<OrderDto>()).Select(HttpShopBackend.MapOrder).ToList(),
+            };
+        }
+
+        // Delta mode — map order.updated payloads with the SAME mapper the
+        // full pull uses; other kinds (job.*, shop.updated, order.deleted)
+        // carry only the entity id the client needs.
+        var changes = (d.Changes ?? new List<SyncChangeDto>()).Select(e => new SyncChangeEvent
+        {
+            Rev = e.Rev,
+            Kind = e.Kind ?? "",
+            EntityId = e.EntityId ?? "",
+            At = DateTimeOffset.TryParse(e.At, out var at) ? at : null,
+            Order = e.Payload is { } p && (e.Kind == "order.updated")
+                ? p.Deserialize<OrderDto>(Json) is { } od ? HttpShopBackend.MapOrder(od) : null
+                : null,
+        }).ToList();
+
+        return new ShopSyncDelta
+        {
+            IsFull = false,
+            Cursor = d.Cursor ?? 0,
+            HasMore = d.HasMore == true,
+            Changes = changes,
+        };
+    }
+
+    private sealed class ShopSnapshotDeltaDto
+    {
+        [JsonPropertyName("shop")]
+        public SnapshotShopDto? Shop { get; init; }
+
+        [JsonPropertyName("full")]
+        public bool? Full { get; init; }
+
+        [JsonPropertyName("delta")]
+        public bool? Delta { get; init; }
+
+        [JsonPropertyName("cursor")]
+        public long? Cursor { get; init; }
+
+        [JsonPropertyName("hasMore")]
+        public bool? HasMore { get; init; }
+
+        [JsonPropertyName("changes")]
+        public List<SyncChangeDto>? Changes { get; init; }
+
+        [JsonPropertyName("orders")]
+        public List<OrderDto>? Orders { get; init; }
+
+        [JsonPropertyName("analytics")]
+        public AnalyticsDto? Analytics { get; init; }
+    }
+
+    private sealed class SyncChangeDto
+    {
+        [JsonPropertyName("rev")]
+        public long Rev { get; init; }
+
+        [JsonPropertyName("kind")]
+        public string? Kind { get; init; }
+
+        [JsonPropertyName("entityId")]
+        public string? EntityId { get; init; }
+
+        [JsonPropertyName("payload")]
+        public JsonElement? Payload { get; init; }
+
+        [JsonPropertyName("at")]
+        public string? At { get; init; }
+    }
+
+    /// <summary>
     /// Device linking (Phase 3): GET /api/v1/agents/me — the current-device
     /// status endpoint, device-token-authed. NON-SECRET response (no token
     /// material, no hashes). Used by PrintEXE for:

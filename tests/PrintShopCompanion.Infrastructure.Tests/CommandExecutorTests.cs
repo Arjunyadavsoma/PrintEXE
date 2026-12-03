@@ -37,7 +37,8 @@ public class CommandExecutorTests
         out FakeQueue queue,
         out FakePrinter printers,
         out FakeBackend backend,
-        out FakeQueueController queueController)
+        out FakeQueueController queueController,
+        PrintShopCompanion.Core.Services.RemoteControlHooks? hooks = null)
     {
         queue = new FakeQueue();
         printers = new FakePrinter();
@@ -49,7 +50,7 @@ public class CommandExecutorTests
             Microsoft.Extensions.Options.Options.Create(
                 new PrintShopCompanion.Core.Options.StorageOptions()),
             rootOverride: System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cmdexec-tests"));
-        return new CommandExecutor(printers, queue, backend, queueController, printerOpts, layout, logger);
+        return new CommandExecutor(printers, queue, backend, queueController, printerOpts, layout, logger, hooks: hooks);
     }
 
 
@@ -176,6 +177,24 @@ public class CommandExecutorTests
         var result = await exec.ExecuteAsync(Cmd("rr1", CommandType.RequestApplicationRestart), CancellationToken.None);
         result.Status.Should().Be(CommandStatus.Failed);
         result.Error.Should().Contain("not wired");
+    }
+
+    [Fact]
+    public async Task RequestApplicationRestart_succeeds_and_reports_the_hook_detail_when_wired()
+    {
+        // The WPF App wires this hook (App.xaml.cs, ADR-14.4 safe restart);
+        // this test proves the executor honors a wired hook and surfaces its
+        // human-readable detail — including the App's honest 'deferred'
+        // outcome when a print job is in flight (the hook itself performs
+        // the in-flight check; the executor is transport, not policy).
+        var hooks = new PrintShopCompanion.Core.Services.RemoteControlHooks
+        {
+            RequestApplicationRestart = _ => Task.FromResult("restart scheduled: no print job in flight"),
+        };
+        var exec = Make(out _, out _, out _, out _, hooks);
+        var result = await exec.ExecuteAsync(Cmd("rr2", CommandType.RequestApplicationRestart), CancellationToken.None);
+        result.Status.Should().Be(CommandStatus.Succeeded);
+        result.ResultJson.Should().Contain("restart scheduled");
     }
 
     [Fact]

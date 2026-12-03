@@ -539,19 +539,42 @@ jobs:
           Copy-Item artifacts/README.txt "$env:GITHUB_WORKSPACE\artifacts\app\README.txt"
           Get-Content artifacts/README.txt
 
-      - name: Guard — distribution artifacts must come from a version tag (Incident D)
+      - name: Guard — a run-numbered build must never become a distribution artifact (Incident D)
         shell: pwsh
         run: |
           # Unified-device-control ADR-14.2: a run-numbered build (0.0.N) must
           # NEVER become a distribution artifact — the 2026-12-01 incident
           # shipped 0.0.326.0 to a user while the release was v1.0.1, and the
-          # updater flagged a false "update available". CI/PR builds keep
-          # 0.0.N for build identity, but packaging hard-fails on them.
+          # updater flagged a false "update available".
+          #
+          # Distribution gate (corrected semantics): the DISTRIBUTION paths are
+          # the tag-only jobs — "Create GitHub Release (tag only)" and "Build
+          # MSI + install smoke (artifact only)" — plus the updater, which only
+          # ever reads releases/latest (tag builds). A branch/PR build can
+          # therefore never reach a user; it must still BUILD so the PR's CI
+          # run is the compile + test evidence. So:
+          #   - TAG build resolving to 0.0.N  → hard fail (broken versioning)
+          #   - branch/PR build at 0.0.N      → allowed as build identity, but
+          #     the artifact is explicitly marked NOT-FOR-DISTRIBUTION and the
+          #     ZIP is named with a -ci- marker so it can't be mistaken for a
+          #     release asset by a human.
+          $isTagBuild = "${{ startsWith(github.ref, 'refs/tags/v') }}" -eq 'true'
           if ($env:BUILD_VERSION -match '^0\.0\.\d+$') {
-            Write-Host "::error::BUILD_VERSION is '$env:BUILD_VERSION' (CI run-numbered). Distribution artifacts must be built from a v* tag. Tag the commit (e.g. v1.0.2) and push the tag to build a releasable package."
-            exit 1
+            if ($isTagBuild) {
+              Write-Host "::error::A v* tag build resolved to BUILD_VERSION='$env:BUILD_VERSION' (run-numbered). Version resolution is broken — a tagged release must never carry a 0.0.N version (Incident D)."
+              exit 1
+            }
+            Write-Host "::notice::CI build (no v* tag): BUILD_VERSION='$env:BUILD_VERSION' is build identity ONLY. The artifact is marked NOT-FOR-DISTRIBUTION; releasable packages come exclusively from the tag-only release job."
+            @(
+              'CI BUILD — NOT FOR DISTRIBUTION',
+              "Version $env:BUILD_VERSION is run-numbered build identity (commit ${{ github.sha }}).",
+              'This artifact must never be attached to a GitHub Release.',
+              'Releasable packages are built only from v* tags by the tag-only release job.',
+              'The auto-updater only ever checks releases/latest (tag builds) — it can never see this build.'
+            ) | Out-File -Encoding utf8 "$env:GITHUB_WORKSPACE\artifacts\app\NOT-FOR-DISTRIBUTION.txt"
+          } else {
+            Write-Host "BUILD_VERSION=$env:BUILD_VERSION passes the distribution guard."
           }
-          Write-Host "BUILD_VERSION=$env:BUILD_VERSION passes the distribution guard."
 
       - name: Package publish directory into PrintEXE-vX.Y.Z-win-x64.zip
         id: package
@@ -562,8 +585,13 @@ jobs:
           # PrintEXE-v0.6.1-rc.2-win-x64.zip) so the asset name matches the
           # release page instructions exactly; branch/dispatch builds keep
           # the stripped BUILD_VERSION name.
+          # Incident D (ADR-14.2): run-numbered CI builds carry an explicit
+          # -ci- marker in the asset name so they can never be mistaken for
+          # a release asset by a human.
           $refTag = "${{ github.ref_name }}"
-          if ($refTag -match '^v\d+\.\d+\.\d+') { $zipName = "PrintEXE-$refTag-win-x64.zip" } else { $zipName = "PrintEXE-v$ver-win-x64.zip" }
+          if ($refTag -match '^v\d+\.\d+\.\d+') { $zipName = "PrintEXE-$refTag-win-x64.zip" }
+          elseif ($ver -match '^0\.0\.\d+$')   { $zipName = "PrintEXE-ci-$ver-win-x64.zip" }
+          else                                 { $zipName = "PrintEXE-v$ver-win-x64.zip" }
           $src = "$env:GITHUB_WORKSPACE\artifacts\app"
           $dst = "$env:GITHUB_WORKSPACE\artifacts\$zipName"
           # Use 7-Zip (pre-installed on windows-latest runners) — preserves

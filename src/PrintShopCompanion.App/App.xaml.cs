@@ -220,6 +220,28 @@ public partial class App : Application
             _host.StartAsync().Wait();
             Log.Information("DI host started");
 
+            // Unified device control (ADR-14.4): wire the host hook for
+            // request_application_restart. SAFE RESTART ONLY — never
+            // mid-print-job: the guard checks the JobProcessor's in-flight
+            // flag; a busy processor defers honestly instead of killing a
+            // live spooler submission. The relaunch goes through the normal
+            // Shutdown path so OnExit stops the host cleanly.
+            var remoteHooks = _host.Services.GetRequiredService<PrintShopCompanion.Core.Services.RemoteControlHooks>();
+            remoteHooks.RequestApplicationRestart = _ =>
+            {
+                var processor = _host.Services.GetRequiredService<JobProcessor>();
+                if (processor.IsProcessing)
+                {
+                    Log.Information("request_application_restart: deferred — a print job is in flight");
+                    return Task.FromResult(
+                        "deferred: a print job is in flight — restart NOT executed; re-issue the command after the current job completes");
+                }
+                Log.Information("request_application_restart: scheduling safe restart (no print in flight)");
+                _ = Dispatcher.BeginInvoke(() => RestartApplicationSafely());
+                return Task.FromResult(
+                    "restart scheduled: no print job in flight; the app will exit and relaunch");
+            };
+
             // v0.7.20 (FIX: session persistence): HttpShopBackend.RefreshAsync
             // rotates the single-use refresh token in memory only — the old
             // code never persisted it, so the next launch found an expired
@@ -1535,6 +1557,55 @@ public partial class App : Application
             dueTime: TimeSpan.FromSeconds(60),
             period: TimeSpan.FromSeconds(60));
         Log.Information("Disabled-recovery watch started (heartbeat probe every 60s until the device is re-enabled)");
+    }
+
+    /// <summary>
+    /// Unified device control (request_application_restart, ADR-14.4): exit
+    /// this instance and relaunch it via a DETACHED helper process that first
+    /// waits for OUR pid to exit — the single-instance mutex and file locks
+    /// only release on process exit, so the relaunch must not race the
+    /// shutdown. Runs through the normal <see cref="Shutdown"/> path so
+    /// <see cref="OnExit"/> stops the host, cancels background work, and
+    /// flushes logs exactly like a manual close. Callers must have verified
+    /// <see cref="JobProcessor.IsProcessing"/> is false (no print in flight).
+    /// </summary>
+    private void RestartApplicationSafely()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (exe is not null)
+            {
+                var pid = Environment.ProcessId;
+                // Wait-Process is deterministic (unlike a fixed sleep): the
+                // helper blocks until our pid is gone, THEN starts the new
+                // instance. -ErrorAction SilentlyContinue covers the race
+                // where we exit before the helper attaches.
+                var script =
+                    "Wait-Process -Id " + pid + " -ErrorAction SilentlyContinue; " +
+                    "Start-Process -FilePath '" + exe.Replace("'", "''") + "'";
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -Command \"" + script + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                });
+                Log.Information("Safe restart: relaunch helper spawned (waits for pid {Pid}); shutting down", pid);
+            }
+            else
+            {
+                Log.Warning("Safe restart: Environment.ProcessPath unavailable — exiting without relaunch");
+            }
+        }
+        catch (Exception ex)
+        {
+            // NEVER a fake success: if the helper could not be spawned we
+            // still exit (the command's result was already reported as
+            // scheduled), and the log records the relaunch failure honestly.
+            Log.Error(ex, "Safe restart: failed to spawn the relaunch helper — exiting anyway");
+        }
+        Shutdown();
     }
 
     protected override void OnExit(ExitEventArgs e)
