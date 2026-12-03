@@ -134,7 +134,9 @@ public class SyncEngineDeltaTests
         await engine.SyncNowAsync();
 
         backend.ReceivedCursors.Should().Equal((long?)null); // no cursor yet
-        store.Orders.Select(o => o.Id).Should().Equal("o-2", "o-1"); // newest first
+        // Full mode applies the order list AS RETURNED by the snapshot (the
+        // server sorts newest-first; the store does not re-sort a full pull).
+        store.Orders.Select(o => o.Id).Should().Equal("o-1", "o-2");
         store.LastSyncError.Should().BeNull();
     }
 
