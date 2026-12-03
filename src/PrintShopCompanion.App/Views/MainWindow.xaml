@@ -50,7 +50,9 @@
                     <Button Content="Orders"     Click="Nav_Click" Tag="Orders"    x:Name="NavOrders"   Style="{StaticResource NavRailItem}"/>
                     <Button Content="Print Queue" Click="Nav_Click" Tag="PrintQueue" x:Name="NavPrintQueue" Style="{StaticResource NavRailItem}"/>
                     <Button Content="Printers"   Click="Nav_Click" Tag="Printers"  x:Name="NavPrinters"  Style="{StaticResource NavRailItem}"/>
+                    <Button Content="Devices"    Click="Nav_Click" Tag="Devices"   x:Name="NavDevices"   Style="{StaticResource NavRailItem}"/>
                     <Button Content="Sync Center" Click="Nav_Click" Tag="SyncCenter" x:Name="NavSyncCenter" Style="{StaticResource NavRailItem}"/>
+                    <Button Content="Notifications" Click="Nav_Click" Tag="Notifications" x:Name="NavNotifications" Style="{StaticResource NavRailItem}"/>
                     <Button Content="Diagnostics" Click="Nav_Click" Tag="Diagnostics" x:Name="NavDiagnostics" Style="{StaticResource NavRailItem}"/>
                 </StackPanel>
 

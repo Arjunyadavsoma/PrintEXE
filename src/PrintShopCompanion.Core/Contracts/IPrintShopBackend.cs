@@ -165,6 +165,30 @@ public interface IPrintShopBackend
     Task<string> GetDeviceConfigRawAsync(CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This backend does not implement desired-config pull.");
 
+    // ── Unified shopkeeper program (M2/M4): companion read surfaces ──
+
+    /// <summary>
+    /// GET /companion/notifications — the shop's notification stream pulled
+    /// with the DEVICE credential (read-only; same wire shape as the
+    /// shopkeeper <c>/shops/me/notifications</c> route). Unread rows plus
+    /// recently-read rows, newest first. The companion CANNOT mark rows
+    /// read — read state is shopkeeper-owned (web clears it for the whole
+    /// shop). Default interface method (ADR-10 pattern) so existing test
+    /// fakes keep compiling; the real backend implements it.
+    /// </summary>
+    Task<DeviceNotificationsResult> GetNotificationsAsync(int limit = 50, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement the notifications surface.");
+
+    /// <summary>
+    /// GET /companion/devices — the shop's device fleet pulled with the
+    /// DEVICE credential (read-only; same wire shape as the shopkeeper
+    /// <c>/shops/me/devices</c> route). Sibling devices are display-only;
+    /// management actions on them are shopkeeper-session actions. Default
+    /// interface method (ADR-10 pattern); the real backend implements it.
+    /// </summary>
+    Task<ShopDevicesResult> GetShopDevicesAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement the shop-devices surface.");
+
     /// <summary>
     /// POST /companion/device-config/ack — report the applied desired-config
     /// version (monotonic server-side). Default interface method (see above).

@@ -123,7 +123,7 @@ public partial class MainWindow : Window
         //      (WPF returns the UnsetValue sentinel object) leaves the
         //      button's XAML-assigned style in place instead of crashing.
         var navHighlight = current == "OrderDetails" ? "Orders" : current;
-        foreach (var name in new[] { "Overview", "Orders", "PrintQueue", "Printers", "SyncCenter", "Diagnostics", "Settings" })
+        foreach (var name in new[] { "Overview", "Orders", "PrintQueue", "Printers", "Devices", "SyncCenter", "Notifications", "Diagnostics", "Settings" })
         {
             var btn = FindName("Nav" + name) as Button;
             if (btn == null) continue;
@@ -155,7 +155,9 @@ public partial class MainWindow : Window
             "Orders" => _services.GetRequiredService<OrdersView>(),
             "PrintQueue" => _services.GetRequiredService<PrintQueueView>(),
             "Printers" => _services.GetRequiredService<PrintersView>(),
+            "Devices" => _services.GetRequiredService<DevicesView>(),
             "SyncCenter" => _services.GetRequiredService<SyncCenterView>(),
+            "Notifications" => _services.GetRequiredService<NotificationsView>(),
             "Diagnostics" => _services.GetRequiredService<DiagnosticsView>(),
             "DeviceLink" => _services.GetRequiredService<DeviceLinkView>(),
             "Settings" => _services.GetRequiredService<SettingsView>(),

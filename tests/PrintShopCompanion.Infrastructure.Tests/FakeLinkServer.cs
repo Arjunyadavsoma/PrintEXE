@@ -41,6 +41,13 @@ public sealed class FakeLinkServer : IDisposable
         string AgentId, string DeviceToken, string MachineId, string Name,
         bool IsEnabled, DateTimeOffset RegisteredAt, DateTimeOffset? LastSeenAt);
 
+    /// <summary>Unified-shopkeeper M2: a notification row (the SaaS Notification wire shape).</summary>
+    public sealed record FakeNotificationRow(
+        string Id, string Kind, string? OrderId, object? Payload,
+        DateTimeOffset? ReadAt, DateTimeOffset CreatedAt);
+
+    private readonly List<FakeNotificationRow> _notifications = new();
+
     private readonly Dictionary<string, AgentRow> _agentsByToken = new();
     private readonly List<AgentRow> _agents = new();
     private readonly object _lock = new();
@@ -278,6 +285,74 @@ public sealed class FakeLinkServer : IDisposable
                 return Envelope(new { agentId = id, agentName = row.Name, revoked = true, cancelledJobs = 0 });
             }
         });
+
+        // ── GET /api/v1/companion/notifications (DEVICE-token, read-only) ─
+        // Unified-shopkeeper M2: mirrors the production SaaS route — same
+        // envelope, same camelCase wire shape, unread+recent merged stream.
+        _app.MapGet("/api/v1/companion/notifications", (HttpRequest req) =>
+        {
+            var agent = DeviceByToken(req);
+            if (agent is null)
+                return Err(401, "DEVICE_TOKEN_INVALID", "Unknown device token");
+            if (!agent.IsEnabled)
+                return Err(403, "DEVICE_DISABLED", "DEVICE_DISABLED: This device has been disabled by the shopkeeper.");
+
+            lock (_lock)
+            {
+                return Envelope(new
+                {
+                    notifications = _notifications
+                        .OrderByDescending(n => n.CreatedAt)
+                        .Select(n => new
+                        {
+                            id = n.Id,
+                            kind = n.Kind,
+                            orderId = n.OrderId,
+                            payload = n.Payload,
+                            readAt = n.ReadAt,
+                            createdAt = n.CreatedAt,
+                        })
+                        .ToList(),
+                    unreadCount = _notifications.Count(n => n.ReadAt is null),
+                });
+            }
+        });
+
+        // ── GET /api/v1/companion/devices (DEVICE-token, read-only) ───
+        // Unified-shopkeeper M4: the shop's fleet — same wire shape as the
+        // shopkeeper /shops/me/devices route, minus credential material.
+        _app.MapGet("/api/v1/companion/devices", (HttpRequest req) =>
+        {
+            var agent = DeviceByToken(req);
+            if (agent is null)
+                return Err(401, "DEVICE_TOKEN_INVALID", "Unknown device token");
+            if (!agent.IsEnabled)
+                return Err(403, "DEVICE_DISABLED", "DEVICE_DISABLED: This device has been disabled by the shopkeeper.");
+
+            lock (_lock)
+            {
+                return Envelope(new
+                {
+                    devices = _agents.OrderBy(a => a.RegisteredAt).Select(a => new
+                    {
+                        id = a.AgentId,
+                        name = a.Name,
+                        isOnline = a.LastSeenAt is { } seen && DateTimeOffset.UtcNow - seen < TimeSpan.FromSeconds(45),
+                        isEnabled = a.IsEnabled,
+                        connectedToControl = a.LastSeenAt is { } seen2 && DateTimeOffset.UtcNow - seen2 < TimeSpan.FromSeconds(45),
+                        lastSeenAt = a.LastSeenAt,
+                        version = "1.0.3",
+                        createdAt = a.RegisteredAt,
+                    }).ToList(),
+                });
+            }
+        });
+    }
+
+    /// <summary>Unified-shopkeeper M2: seed a notification row (tests control the stream).</summary>
+    public void AddNotification(string id, string kind, string? orderId, object? payload, DateTimeOffset? readAt, DateTimeOffset createdAt)
+    {
+        lock (_lock) _notifications.Add(new FakeNotificationRow(id, kind, orderId, payload, readAt, createdAt));
     }
 
     /// <summary>Toggle the multi_device entitlement (default OFF = one device).</summary>

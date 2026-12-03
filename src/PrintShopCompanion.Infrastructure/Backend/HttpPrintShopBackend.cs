@@ -654,6 +654,157 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         };
     }
 
+    /// <summary>
+    /// Unified shopkeeper M2: GET /api/v1/companion/notifications — the
+    /// shop's notification stream pulled with the DEVICE credential
+    /// (read-only surface; same serializer the shopkeeper web route uses).
+    /// Same 401/403 classification as the snapshot pull
+    /// (DeviceTokenRejectedException / DeviceDisabledException).
+    /// </summary>
+    public async Task<DeviceNotificationsResult> GetNotificationsAsync(int limit = 50, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var bounded = Math.Clamp(limit, 1, 100);
+        var url = ApiUrl($"companion/notifications?limit={bounded}");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Companion notifications: device token rejected");
+            throw await DeviceTokenRejectedAsync(resp, ct, "companion notifications");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<CompanionNotificationsDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d?.Notifications is null)
+        {
+            _logger.LogWarning("Companion notifications: no list in response");
+            throw new InvalidOperationException("Companion notifications response had no notifications list");
+        }
+
+        var rows = d.Notifications
+            .Select(n => new DeviceNotification(
+                Id: n.Id ?? "",
+                Kind: n.Kind ?? "",
+                OrderId: n.OrderId,
+                PayloadJson: n.Payload is { } p ? p.GetRawText() : null,
+                ReadAt: DateTimeOffset.TryParse(n.ReadAt, out var readAt) ? readAt : null,
+                CreatedAt: DateTimeOffset.TryParse(n.CreatedAt, out var createdAt) ? createdAt : DateTimeOffset.MinValue))
+            .ToList();
+
+        return new DeviceNotificationsResult(rows, d.UnreadCount ?? rows.Count(r => r.IsUnread));
+    }
+
+    /// <summary>
+    /// Unified shopkeeper M4: GET /api/v1/companion/devices — the shop's
+    /// device fleet pulled with the DEVICE credential (read-only; sibling
+    /// devices are display-only). Same 401/403 classification as the
+    /// snapshot pull.
+    /// </summary>
+    public async Task<ShopDevicesResult> GetShopDevicesAsync(CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("companion/devices");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Companion devices: device token rejected");
+            throw await DeviceTokenRejectedAsync(resp, ct, "companion devices");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<CompanionDevicesDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d?.Devices is null)
+        {
+            _logger.LogWarning("Companion devices: no list in response");
+            throw new InvalidOperationException("Companion devices response had no devices list");
+        }
+
+        var rows = d.Devices
+            .Select(v => new ShopDeviceEntry(
+                DeviceId: v.Id ?? "",
+                Name: v.Name ?? "(unnamed device)",
+                IsOnline: v.IsOnline == true,
+                IsEnabled: v.IsEnabled != false,
+                ConnectedToControl: v.ConnectedToControl == true,
+                LastSeenAt: DateTimeOffset.TryParse(v.LastSeenAt, out var seen) ? seen : null,
+                Version: v.Version,
+                CreatedAt: DateTimeOffset.TryParse(v.CreatedAt, out var created) ? created : DateTimeOffset.MinValue))
+            .ToList();
+
+        return new ShopDevicesResult(rows);
+    }
+
+    private sealed class CompanionNotificationsDto
+    {
+        [JsonPropertyName("notifications")]
+        public List<CompanionNotificationDto>? Notifications { get; init; }
+
+        [JsonPropertyName("unreadCount")]
+        public int? UnreadCount { get; init; }
+    }
+
+    private sealed class CompanionNotificationDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("kind")]
+        public string? Kind { get; init; }
+
+        [JsonPropertyName("orderId")]
+        public string? OrderId { get; init; }
+
+        [JsonPropertyName("payload")]
+        public System.Text.Json.JsonElement? Payload { get; init; }
+
+        [JsonPropertyName("readAt")]
+        public string? ReadAt { get; init; }
+
+        [JsonPropertyName("createdAt")]
+        public string? CreatedAt { get; init; }
+    }
+
+    private sealed class CompanionDevicesDto
+    {
+        [JsonPropertyName("devices")]
+        public List<CompanionDeviceDto>? Devices { get; init; }
+    }
+
+    private sealed class CompanionDeviceDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("name")]
+        public string? Name { get; init; }
+
+        [JsonPropertyName("isOnline")]
+        public bool? IsOnline { get; init; }
+
+        [JsonPropertyName("isEnabled")]
+        public bool? IsEnabled { get; init; }
+
+        [JsonPropertyName("connectedToControl")]
+        public bool? ConnectedToControl { get; init; }
+
+        [JsonPropertyName("lastSeenAt")]
+        public string? LastSeenAt { get; init; }
+
+        [JsonPropertyName("version")]
+        public string? Version { get; init; }
+
+        [JsonPropertyName("createdAt")]
+        public string? CreatedAt { get; init; }
+    }
+
     private sealed class ShopSnapshotDeltaDto
     {
         [JsonPropertyName("shop")]
