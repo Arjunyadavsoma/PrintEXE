@@ -171,6 +171,133 @@ public sealed class WindowsRuntimeSecurityTests
         Assert.False(File.Exists(layout.DeviceTokenPath), "revocation must delete the DPAPI credential");
     }
 
+    // ── Unified device control: credential-format consolidation ────────
+    // The JSON bundle is the SINGLE format on the credential path. The two
+    // writers (HttpPrintShopBackend.PersistDeviceTokenAsync and
+    // DeviceTokenStore.SaveAsync) must interoperate, and legacy raw content
+    // must migrate transparently on read.
+
+    private static DeviceTokenStore NewStore(LocalStorageLayout layout) =>
+        new(layout, NullLogger<DeviceTokenStore>.Instance);
+
+    [SkippableFact]
+    public async Task PersistDeviceToken_writes_the_BUNDLE_that_DeviceTokenStore_reads_back()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
+        var root = NewTempDir();
+        var layout = NewLayout(root);
+        var backend = NewBackend(new HttpClient(new StubHandler()), layout);
+
+        var token = "e".Repeat(64);
+        await backend.PersistDeviceTokenAsync(token, CancellationToken.None);
+
+        // The OTHER writer's reader must see the token (format interop).
+        var store = NewStore(layout);
+        var bundle = await store.LoadAsync(CancellationToken.None);
+        Assert.NotNull(bundle);
+        Assert.NotNull(bundle!.DeviceToken);
+        Assert.Equal(token, bundle.DeviceToken!.Token);
+    }
+
+    [SkippableFact]
+    public async Task PersistDeviceToken_MERGES_into_an_existing_bundle_session_and_machineId_preserved()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
+        var root = NewTempDir();
+        var layout = NewLayout(root);
+        var store = NewStore(layout);
+
+        // A link flow leaves a bundle with a session + machineId.
+        await store.SaveAsync(new PrintShopCompanion.Core.Models.StoredCredentials
+        {
+            Session = new PrintShopCompanion.Core.Models.ShopSession
+            {
+                AccessToken = "at", RefreshToken = "rt", ExpiresIn = 900,
+            },
+            MachineId = "machine-abc",
+        }, CancellationToken.None);
+
+        // A later token persist (paste-token pairing / rotation) must NOT
+        // wipe the session or the machineId.
+        var backend = NewBackend(new HttpClient(new StubHandler()), layout);
+        await backend.PersistDeviceTokenAsync("f".Repeat(64), CancellationToken.None);
+
+        var reloaded = await store.LoadAsync(CancellationToken.None);
+        Assert.NotNull(reloaded);
+        Assert.NotNull(reloaded!.Session);
+        Assert.Equal("at", reloaded.Session!.AccessToken);
+        Assert.Equal("machine-abc", reloaded.MachineId);
+        Assert.NotNull(reloaded.DeviceToken);
+        Assert.Equal("f".Repeat(64), reloaded.DeviceToken!.Token);
+    }
+
+    [SkippableFact]
+    public async Task LEGACY_raw_format_is_migrated_on_read()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
+        var root = NewTempDir();
+        var layout = NewLayout(root);
+
+        // Simulate a pre-linking install: DPAPI(raw token string) on the path.
+        var legacyToken = "g".Repeat(64);
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.DeviceTokenPath)!);
+        var cipher = System.Security.Cryptography.ProtectedData.Protect(
+            System.Text.Encoding.UTF8.GetBytes(legacyToken), null,
+            System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        await File.WriteAllBytesAsync(layout.DeviceTokenPath, cipher);
+
+        // The format-aware reader migrates on read; the restored credential
+        // authenticates (the stub records the Bearer header).
+        var handler = new StubHandler();
+        handler.On("/heartbeat", _ => OkEnvelope(new { online = true, jobsCount = 0 }));
+        var backend = NewBackend(new HttpClient(handler), layout);
+        var restored = await backend.RestoreAsync(CancellationToken.None);
+        Assert.True(restored, "legacy raw credential must restore through the format-aware reader");
+        await backend.HeartbeatAsync(CancellationToken.None, printerName: "Legacy HP");
+        Assert.Equal($"Bearer {legacyToken}", handler.Requests.Last().Auth);
+    }
+
+    [SkippableFact]
+    public async Task Session_only_bundle_restores_as_UNPAIRED()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
+        var root = NewTempDir();
+        var layout = NewLayout(root);
+        var store = NewStore(layout);
+        await store.SaveAsync(new PrintShopCompanion.Core.Models.StoredCredentials
+        {
+            Session = new PrintShopCompanion.Core.Models.ShopSession
+            {
+                AccessToken = "at2", RefreshToken = "rt2", ExpiresIn = 900,
+            },
+        }, CancellationToken.None);
+
+        var handler = new StubHandler();
+        var backend = NewBackend(new HttpClient(handler), layout);
+        var restored = await backend.RestoreAsync(CancellationToken.None);
+        Assert.False(restored, "a session-only bundle has no device credential — unpaired, NOT a 401");
+        Assert.Empty(handler.Requests);
+    }
+
+    [SkippableFact]
+    public async Task MALFORMED_bundle_is_never_treated_as_a_raw_token()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
+        var root = NewTempDir();
+        var layout = NewLayout(root);
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.DeviceTokenPath)!);
+        var cipher = System.Security.Cryptography.ProtectedData.Protect(
+            System.Text.Encoding.UTF8.GetBytes("{broken json"), null,
+            System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        await File.WriteAllBytesAsync(layout.DeviceTokenPath, cipher);
+
+        var handler = new StubHandler();
+        var backend = NewBackend(new HttpClient(handler), layout);
+        var restored = await backend.RestoreAsync(CancellationToken.None);
+        Assert.False(restored, "malformed content must restore as unpaired — never authenticate with garbage");
+        Assert.Empty(handler.Requests);
+    }
+
     // ── 4. SQLite pragmas: WAL + busy_timeout (cross-platform, real) ───
     [Fact]
     public async Task Sqlite_Pragmas_Activate_Wal_And_BusyTimeout()

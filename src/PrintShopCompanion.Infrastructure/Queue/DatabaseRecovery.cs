@@ -197,40 +197,66 @@ public sealed class DatabaseRecoveryState
     {
     }
 
+    /// <summary>
+    /// Unified device control (RecoveryRequired state): raised when the
+    /// recovery status CHANGES (never on redundant marks). The App maps
+    /// Degraded/StorageFailing/Recovered to the DeviceLinkState's
+    /// RecoveryRequired phase so the shopkeeper sees that the local queue DB
+    /// was quarantined/reset. Raised OUTSIDE the lock — handlers may query
+    /// the state back.
+    /// </summary>
+    public event Action<RecoveryStatus>? StatusChanged;
+
+    private void RaiseIfChanged(RecoveryStatus prior)
+    {
+        if (_status != prior) StatusChanged?.Invoke(_status);
+    }
+
     public void MarkHealthy()
     {
+        RecoveryStatus prior;
         lock (_lock)
         {
+            prior = _status;
             _status = RecoveryStatus.Healthy;
             _consecutiveFailures = 0;
             _lastHealthyUtc = DateTimeOffset.UtcNow;
         }
+        RaiseIfChanged(prior);
     }
 
     public void MarkFailure(DbFailureClass cls)
     {
+        RecoveryStatus prior;
         lock (_lock)
         {
+            prior = _status;
             _lastFailureClass = cls;
             _consecutiveFailures++;
             if (_status == RecoveryStatus.Healthy && cls is not DbFailureClass.Transient and not DbFailureClass.Unknown)
                 _status = RecoveryStatus.Degraded;
         }
+        RaiseIfChanged(prior);
     }
 
     public void MarkDegraded(DbFailureClass cls, string reason)
     {
+        RecoveryStatus prior;
         lock (_lock)
         {
+            prior = _status;
             _lastFailureClass = cls;
             _status = RecoveryStatus.Degraded;
             _consecutiveFailures++;
         }
+        RaiseIfChanged(prior);
     }
 
     public void MarkStorageFailing()
     {
-        lock (_lock) _status = RecoveryStatus.StorageFailing;
+        RecoveryStatus prior;
+        lock (_lock) { prior = _status; _status = RecoveryStatus.StorageFailing; }
+        RaiseIfChanged(prior);
     }
 
     /// <summary>Record a completed quarantine+recreate recovery. Returns false if the

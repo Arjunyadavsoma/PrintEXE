@@ -242,6 +242,13 @@ public partial class App : Application
                     "restart scheduled: no print job in flight; the app will exit and relaunch");
             };
 
+            // Unified device control (target-state extensions): wire the
+            // observers that drive the three NEW DeviceLinkState phases —
+            // Offline (prolonged disconnection, distinct from Reconnecting),
+            // RecoveryRequired (local queue DB quarantined/reset), and the
+            // Updating transitions (wired in MainWindow's update banner).
+            WireDeviceStateObservers();
+
             // v0.7.20 (FIX: session persistence): HttpShopBackend.RefreshAsync
             // rotates the single-use refresh token in memory only — the old
             // code never persisted it, so the next launch found an expired
@@ -1558,6 +1565,75 @@ public partial class App : Application
             period: TimeSpan.FromSeconds(60));
         Log.Information("Disabled-recovery watch started (heartbeat probe every 60s until the device is re-enabled)");
     }
+
+    /// <summary>
+    /// Unified device control (target-state extensions): the observers that
+    /// drive the three NEW <see cref="DeviceLinkPhase"/> states.
+    /// <list type="bullet">
+    /// <item><b>Offline</b> — SyncEngine.OnlineStatusChanged feeds
+    ///   DeviceLinkState.NoteCloudConnectivity; a 60s evaluation timer
+    ///   promotes an outage that outlasts the offline window (2 minutes,
+    ///   well past the server's own 90s presence cutoff) from
+    ///   Reconnecting/NetworkUnavailable to Offline (local-only operation).
+    ///   A restored connection returns Offline → Linked.</item>
+    /// <item><b>RecoveryRequired</b> — DatabaseRecoveryState.StatusChanged
+    ///   (Degraded/StorageFailing/Recovered) transitions the link state so
+    ///   the shopkeeper sees the local queue DB was quarantined/reset.
+    ///   Auth/rejection verdicts are never overridden.</item>
+    /// </list>
+    /// (Updating is wired in MainWindow's update-banner state handler.)
+    /// </summary>
+    private void WireDeviceStateObservers()
+    {
+        try
+        {
+            var linkState = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Linking.DeviceLinkState>();
+
+            // ── Offline vs Reconnecting ──
+            var sync = _host.Services.GetRequiredService<SyncEngine>();
+            sync.OnlineStatusChanged += online =>
+                linkState.NoteCloudConnectivity(online);
+            _offlineEvalTimer = new System.Threading.Timer(
+                _ => linkState.EvaluateOfflineTransition(TimeSpan.FromMinutes(2)),
+                null, dueTime: TimeSpan.FromSeconds(60), period: TimeSpan.FromSeconds(60));
+            Log.Information("Device-state observers wired (offline evaluation every 60s)");
+
+            // ── RecoveryRequired ──
+            var recovery = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Queue.DatabaseRecoveryState>();
+            recovery.StatusChanged += status =>
+            {
+                if (status is PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.Degraded
+                    or PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.StorageFailing
+                    or PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.Recovered)
+                {
+                    // Never override an auth verdict (T-series invariant).
+                    if (linkState.State is PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceRejected
+                        or PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceDisabled) return;
+                    linkState.Transition(
+                        PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.RecoveryRequired,
+                        message: status == PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.Recovered
+                            ? "Local queue database recovered after corruption (a fresh queue was created; the quarantined copy is in the logs)"
+                            : $"Local queue database is {status.ToString().ToLowerInvariant()} — diagnostics shows details; printing continues");
+                    Log.Warning("DeviceLinkState → RecoveryRequired (queue DB status: {Status}, quarantine: {Path})",
+                        status, recovery.LastQuarantinedPath ?? "(none)");
+                }
+                else if (status == PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.Healthy
+                         && linkState.IsRecoveryRequired)
+                {
+                    linkState.Transition(
+                        PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Linked,
+                        message: "Local queue database healthy again");
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            // Observers are best-effort UX surfacing — never block startup.
+            Log.Warning(ex, "Device-state observers failed to wire (non-fatal)");
+        }
+    }
+
+    private System.Threading.Timer? _offlineEvalTimer;
 
     /// <summary>
     /// Unified device control (request_application_restart, ADR-14.4): exit

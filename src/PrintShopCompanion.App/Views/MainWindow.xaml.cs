@@ -219,7 +219,46 @@ public partial class MainWindow : Window
             return;
         }
         UpdateBannerState(state, StateToLabel(state));
+
+        // Unified device control (Updating phase): the install window
+        // (Installing → Restarting) parks the device-link state machine in
+        // Updating so the UI can say why cloud work is paused; a FAILED
+        // install restores the prior phase (a successful one ends in app
+        // restart — fresh state on relaunch). Never overrides auth verdicts.
+        try
+        {
+            var linkState = _services.GetService(typeof(PrintShopCompanion.Infrastructure.Linking.DeviceLinkState))
+                as PrintShopCompanion.Infrastructure.Linking.DeviceLinkState;
+            if (linkState is not null)
+            {
+                if (state is UpdateState.Installing or UpdateState.Restarting)
+                {
+                    if (linkState.State != PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Updating)
+                    {
+                        _preUpdatePhase = linkState.State;
+                        linkState.Transition(
+                            PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Updating,
+                            message: StateToLabel(state));
+                    }
+                }
+                else if (state is UpdateState.Failed or UpdateState.UpToDate or UpdateState.Idle)
+                {
+                    if (linkState.State == PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Updating
+                        && _preUpdatePhase is { } prior)
+                    {
+                        linkState.Transition(prior,
+                            message: state == UpdateState.Failed
+                                ? "Update failed — previous version still running"
+                                : null);
+                        _preUpdatePhase = null;
+                    }
+                }
+            }
+        }
+        catch { /* state surfacing is best-effort — never break the update flow */ }
     }
+
+    private PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase? _preUpdatePhase;
 
     private static string StateToLabel(UpdateState state) => state switch
     {

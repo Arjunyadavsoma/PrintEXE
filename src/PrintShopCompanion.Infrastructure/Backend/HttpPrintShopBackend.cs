@@ -443,16 +443,22 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         LastRestoreWasAuthRejection = false;
         try
         {
-            var credPath = ResolveDeviceTokenPath();
-            if (!File.Exists(credPath))
+            // Unified device control (credential-format consolidation): read
+            // the credential file in EITHER format — the JSON bundle (the
+            // single coherent format, written by DeviceTokenStore AND by
+            // PersistDeviceTokenAsync since this change) or the legacy
+            // raw-token plaintext from pre-linking installs. The old raw-only
+            // reader parsed a bundle's JSON text as a bearer token → a
+            // guaranteed 401 on every restart after a ticket-link → spurious
+            // DeviceRejected / self-heal re-pair for a perfectly valid
+            // credential. Fixed: the bundle's deviceToken is extracted, and
+            // a session-only bundle (no device token) restores as unpaired.
+            var deviceToken = ReadPersistedDeviceToken();
+            if (string.IsNullOrWhiteSpace(deviceToken))
             {
-                _logger.LogInformation("No saved device token — user needs to pair");
+                _logger.LogInformation("No device token in the credential store — user needs to pair");
                 return false;
             }
-            byte[] encrypted = await File.ReadAllBytesAsync(credPath, ct);
-            byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
-                encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
-            string deviceToken = System.Text.Encoding.UTF8.GetString(plaintext);
             await PairWithDeviceTokenAsync(deviceToken, ct);
             return true;
         }
@@ -1162,7 +1168,29 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         Directory.CreateDirectory(dir);
         var bakPath = credPath + ".bak";
 
-        byte[] plaintext = System.Text.Encoding.UTF8.GetBytes(deviceToken);
+        // Unified device control (credential-format consolidation): persist
+        // the JSON BUNDLE — the single coherent format — MERGING into any
+        // existing bundle so the session (an independent credential) and the
+        // machineId (the dedupe/re-link hint) are never wiped by a
+        // device-token write. Legacy raw content on the path is converted to
+        // the bundle here (one-way migration). Identity fields (ShopId /
+        // AgentId) come from the in-memory token when it matches — the
+        // paste-token path may not know them yet, which is fine (the first
+        // heartbeat/snapshot fills them in memory; the file stays functional).
+        var tokenToStore = (_token is not null && _token.Token == deviceToken)
+            ? _token
+            : new DeviceToken { ShopId = "", AgentId = "", Token = deviceToken, IssuedAt = DateTimeOffset.UtcNow };
+        StoredCredentials? existingBundle = null;
+        try { existingBundle = ReadPersistedBundle(); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Existing credential bundle unreadable — persisting a fresh bundle"); }
+        var bundle = (existingBundle ?? new StoredCredentials()) with
+        {
+            Session = existingBundle?.Session,      // preserved — never wiped by a token write
+            MachineId = existingBundle?.MachineId,  // preserved — the re-link dedupe hint
+            DeviceToken = tokenToStore,
+        };
+
+        byte[] plaintext = JsonSerializer.SerializeToUtf8Bytes(bundle, BundleJson);
         byte[] encrypted = System.Security.Cryptography.ProtectedData.Protect(
             plaintext, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
 
@@ -1192,11 +1220,15 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         if (!wroteTmp)
             await File.WriteAllBytesAsync(tmpPath, encrypted, ct); // final attempt surfaces the real error
 
-        // Round-trip verify the .tmp file BEFORE replacing the live credential.
-        var verify = System.Security.Cryptography.ProtectedData.Unprotect(
+        // Round-trip verify the .tmp file BEFORE replacing the live credential:
+        // DPAPI-unprotect, parse the bundle, and confirm the device token
+        // round-trips EXACTLY (the credential we'll authenticate with next
+        // launch is the one we just serialized).
+        var verifyPlain = System.Security.Cryptography.ProtectedData.Unprotect(
             await File.ReadAllBytesAsync(tmpPath, ct), null,
             System.Security.Cryptography.DataProtectionScope.CurrentUser);
-        if (System.Text.Encoding.UTF8.GetString(verify) != deviceToken)
+        var verifyBundle = JsonSerializer.Deserialize<StoredCredentials>(verifyPlain, BundleJson);
+        if (verifyBundle?.DeviceToken?.Token != deviceToken)
         {
             try { File.Delete(tmpPath); } catch { }
             throw new InvalidOperationException("DPAPI round-trip verification failed — credential not persisted");
@@ -1365,19 +1397,18 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         _restoreAttempted = true;
         try
         {
-            var credPath = ResolveDeviceTokenPath();
-            if (!File.Exists(credPath)) return;
-            byte[] encrypted = File.ReadAllBytes(credPath);
-            byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
-                encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
-            string deviceToken = System.Text.Encoding.UTF8.GetString(plaintext);
+            // Unified device control (credential-format consolidation): the
+            // lazy restore is format-aware (bundle OR legacy raw) — see
+            // RestoreAsync. A session-only bundle restores as unpaired (no
+            // device credential in it).
+            var deviceToken = ReadPersistedDeviceToken();
             if (string.IsNullOrWhiteSpace(deviceToken)) return;
             _token = new DeviceToken
             {
                 ShopId = "",
                 AgentId = "",
                 Token = deviceToken,
-                IssuedAt = File.GetLastWriteTimeUtc(credPath),
+                IssuedAt = File.GetLastWriteTimeUtc(ResolveDeviceTokenPath()),
             };
             // Phase 5 fix: the restore must also seed _shop, exactly like the
             // paste-token flow does before its validation heartbeat. Without
@@ -1627,6 +1658,81 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "PrintShop", "Companion", "device.dat");
         return path;
+    }
+
+    // ── Unified device control: credential-format consolidation ──
+    // The JSON bundle (DeviceTokenStore's format) is the SINGLE format on the
+    // credential path. Two readers (RestoreAsync, TryRestoreTokenFromDiskSync)
+    // and two writers (PersistDeviceTokenAsync, DeviceTokenStore.SaveAsync)
+    // all speak it; legacy raw-token plaintext is migrated transparently on
+    // read. Same serializer defaults as DeviceTokenStore (Web = camelCase).
+
+    /// <summary>Web-default JSON options — MUST match DeviceTokenStore's
+    /// options so the bundle round-trips between writers.</summary>
+    internal static readonly JsonSerializerOptions BundleJson = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// Read the DPAPI-protected credential file and return the parsed bundle,
+    /// or null when the file is absent, legacy-raw, or malformed. Internal
+    /// for the consolidation tests (InternalsVisibleTo).
+    /// </summary>
+    internal StoredCredentials? ReadPersistedBundle()
+    {
+        var credPath = ResolveDeviceTokenPath();
+        if (!File.Exists(credPath)) return null;
+        byte[] encrypted = File.ReadAllBytes(credPath);
+        byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
+            encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        var text = System.Text.Encoding.UTF8.GetString(plaintext);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (!text.TrimStart().StartsWith('{')) return null; // legacy raw format — not a bundle
+        try
+        {
+            return JsonSerializer.Deserialize<StoredCredentials>(text, BundleJson);
+        }
+        catch (JsonException)
+        {
+            return null; // malformed JSON — never guess a credential
+        }
+    }
+
+    /// <summary>
+    /// The format-aware device-token reader: the bundle's deviceToken when
+    /// the file is a bundle (null for a session-only bundle → unpaired), the
+    /// legacy raw plaintext otherwise (one-way migration on read), null when
+    /// absent/unreadable/malformed. This is the ONLY way the persisted device
+    /// credential is read now — the old raw-only reader parsed a bundle's
+    /// JSON text as a bearer token (guaranteed 401 after a ticket-link).
+    /// Malformed JSON is NEVER treated as a raw token (never guess a credential).
+    /// </summary>
+    private string? ReadPersistedDeviceToken()
+    {
+        var credPath = ResolveDeviceTokenPath();
+        if (!File.Exists(credPath)) return null;
+        try
+        {
+            byte[] encrypted = File.ReadAllBytes(credPath);
+            byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
+                encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            var text = System.Text.Encoding.UTF8.GetString(plaintext);
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            if (text.TrimStart().StartsWith('{'))
+            {
+                try
+                {
+                    return JsonSerializer.Deserialize<StoredCredentials>(text, BundleJson)?.DeviceToken?.Token;
+                }
+                catch (JsonException)
+                {
+                    return null; // malformed bundle — never guess a credential
+                }
+            }
+            return text; // legacy raw-token plaintext (pre-linking install)
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static async Task<string> Sha256Async(string path, CancellationToken ct)
