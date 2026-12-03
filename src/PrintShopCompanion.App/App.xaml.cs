@@ -227,7 +227,7 @@ public partial class App : Application
             // live spooler submission. The relaunch goes through the normal
             // Shutdown path so OnExit stops the host cleanly.
             var remoteHooks = _host.Services.GetRequiredService<PrintShopCompanion.Core.Services.RemoteControlHooks>();
-            remoteHooks.RequestApplicationRestart = _ =>
+            remoteHooks.RequestApplicationRestart = ct =>
             {
                 var processor = _host.Services.GetRequiredService<JobProcessor>();
                 if (processor.IsProcessing)
