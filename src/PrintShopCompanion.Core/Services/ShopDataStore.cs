@@ -137,6 +137,31 @@ public sealed class ShopDataStore : INotifyPropertyChanged
 
     // ── Mutation entry points (called from SyncEngine / realtime client / pages) ──
 
+    /// <summary>
+    /// Unified device control (ADR-15.5 client delta sync): apply an outbox
+    /// delta batch — upserts keyed by order id, deletes by id — preserving
+    /// the newest-first ordering. Cheaper than a full snapshot re-apply and
+    /// rides the same UI-marshal + PropertyChanged path. A delta that
+    /// references an order the store never had simply inserts it (idempotent
+    /// convergence toward server truth).
+    /// </summary>
+    public void ApplyOrderDelta(IReadOnlyList<OrderRecord>? upserts, IReadOnlyList<string>? deletes)
+    {
+        if ((upserts is null || upserts.Count == 0) && (deletes is null || deletes.Count == 0)) return;
+        _marshalToUi(() =>
+        {
+            var byId = new Dictionary<string, OrderRecord>();
+            foreach (var o in _orders) byId[o.Id] = o;
+            if (deletes is not null)
+                foreach (var id in deletes) byId.Remove(id);
+            if (upserts is not null)
+                foreach (var o in upserts) byId[o.Id] = o;
+            Orders = byId.Values
+                .OrderByDescending(o => o.CreatedAt)
+                .ToList();
+        });
+    }
+
     /// <summary>Store one full pull result from the sync loop.</summary>
     public void ApplyShopSnapshot(
         string? shopName,

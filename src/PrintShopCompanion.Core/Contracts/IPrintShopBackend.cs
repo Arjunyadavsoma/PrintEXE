@@ -78,6 +78,40 @@ public interface IPrintShopBackend
     Task<ShopSnapshot> GetShopSnapshotAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Unified device control (ADR-15.5 client delta sync): cursor-aware
+    /// snapshot pull — <c>GET /companion/shop-snapshot?cursor=R</c>. Pass a
+    /// null cursor (or 0 before the first full pull) for a full snapshot.
+    /// The SERVER decides delta-vs-full (outbox gap detection); a
+    /// <see cref="ShopSyncDelta.IsFull"/> response tells the client to
+    /// replace state wholesale and adopt the new cursor. Delta failures
+    /// should reset the client cursor (full pull self-heals next tick).
+    /// <para>Default implementation: full snapshot with cursor 0 (backends
+    /// without delta support — and unit-test fakes — keep compiling and
+    /// behave exactly like <see cref="GetShopSnapshotAsync"/>.</para>
+    /// </summary>
+    Task<ShopSyncDelta> GetShopSnapshotDeltaAsync(long? cursor, CancellationToken cancellationToken = default)
+    {
+        return GetShopSnapshotDeltaDefaultAsync(cursor, cancellationToken);
+    }
+
+    /// <summary>Default implementation core — async/await (NOT ContinueWith)
+    /// so the implementation's exception types propagate EXACTLY (a
+    /// ContinueWith would wrap a DeviceTokenRejectedException in
+    /// AggregateException and defeat the SyncEngine's catch classification).</summary>
+    private async Task<ShopSyncDelta> GetShopSnapshotDeltaDefaultAsync(long? cursor, CancellationToken cancellationToken)
+    {
+        var snapshot = await GetShopSnapshotAsync(cancellationToken).ConfigureAwait(false);
+        return new ShopSyncDelta
+        {
+            IsFull = true,
+            Cursor = 0,
+            ShopName = snapshot.ShopName,
+            Analytics = snapshot.Analytics,
+            Orders = snapshot.Orders,
+        };
+    }
+
+    /// <summary>
     /// v1 contract §6 — fetch pending remote commands for this device.
     /// <c>GET /api/v1/companion/commands</c>. The backend returns only
     /// commands with <c>status='requested'</c> AND <c>expiresAt &gt; now</c>.
@@ -119,6 +153,69 @@ public interface IPrintShopBackend
     /// the Devices page. Pass null to fall back to the configured default.</para>
     /// </summary>
     Task<HeartbeatResult> HeartbeatAsync(CancellationToken cancellationToken = default, string? printerName = null);
+
+    // ── Unified device control: desired-state configuration (ADR-10) ──
+
+    /// <summary>
+    /// GET /companion/device-config — pull desired config (device +
+    /// per-printer) + last-acked version. Raw JSON. Default interface method
+    /// so the existing test fakes (which never exercise desired-state)
+    /// keep compiling; the real backend implements it.
+    /// </summary>
+    Task<string> GetDeviceConfigRawAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement desired-config pull.");
+
+    // ── Unified shopkeeper program (M2/M4): companion read surfaces ──
+
+    /// <summary>
+    /// GET /companion/notifications — the shop's notification stream pulled
+    /// with the DEVICE credential (read-only; same wire shape as the
+    /// shopkeeper <c>/shops/me/notifications</c> route). Unread rows plus
+    /// recently-read rows, newest first. The companion CANNOT mark rows
+    /// read — read state is shopkeeper-owned (web clears it for the whole
+    /// shop). Default interface method (ADR-10 pattern) so existing test
+    /// fakes keep compiling; the real backend implements it.
+    /// </summary>
+    Task<DeviceNotificationsResult> GetNotificationsAsync(int limit = 50, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement the notifications surface.");
+
+    /// <summary>
+    /// GET /companion/devices — the shop's device fleet pulled with the
+    /// DEVICE credential (read-only; same wire shape as the shopkeeper
+    /// <c>/shops/me/devices</c> route). Sibling devices are display-only;
+    /// management actions on them are shopkeeper-session actions. Default
+    /// interface method (ADR-10 pattern); the real backend implements it.
+    /// </summary>
+    Task<ShopDevicesResult> GetShopDevicesAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement the shop-devices surface.");
+
+    // ── Unified shopkeeper program (M5): reports + pricing read surfaces ──
+
+    /// <summary>
+    /// GET /companion/reports/daily?date= — the daily reconciliation report
+    /// (same aggregate as the web dashboard's Reports page; timezone-safe in
+    /// the SHOP's timezone; verified revenue = paidAt + paymentTxnId only).
+    /// A shop without the 'reports' entitlement returns a null report with
+    /// reason ENTITLEMENT_REQUIRED — never an error (the snapshot's
+    /// analytics precedent). Default interface method (ADR-10 pattern).
+    /// </summary>
+    Task<DailyReportResult> GetDailyReportAsync(string? date = null, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement the reports surface.");
+
+    /// <summary>
+    /// GET /companion/pricing — the shop's ACTIVE price rules + addons
+    /// (read-only; editing pricing is a shopkeeper action on the web
+    /// dashboard). Default interface method (ADR-10 pattern).
+    /// </summary>
+    Task<CompanionPricing> GetPricingAsync(CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement the pricing surface.");
+
+    /// <summary>
+    /// POST /companion/device-config/ack — report the applied desired-config
+    /// version (monotonic server-side). Default interface method (see above).
+    /// </summary>
+    Task AckDeviceConfigAsync(int appliedVersion, string? applyError = null, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("This backend does not implement desired-config ack.");
 
     /// <summary>
     /// v1.0.2 (incident follow-up): UNAUTHENTICATED reachability probe —

@@ -92,6 +92,11 @@ public partial class DeviceLinkViewModel : ObservableObject
         DeviceLinkPhase.DeviceRejected => "This device was rejected by the server. Re-link to recover.",
         DeviceLinkPhase.DeviceDisabled => "This device was disabled by the shopkeeper. Ask them to re-enable it.",
         DeviceLinkPhase.NetworkUnavailable => "Cannot reach the server. Retrying…",
+        // Unified device control target-state extensions — honest language:
+        // "offline or not responding", never a power-state claim (§12.2).
+        DeviceLinkPhase.Updating => "Applying an update…",
+        DeviceLinkPhase.Offline => "Offline or not responding — running local-only; the queue prints when the connection returns.",
+        DeviceLinkPhase.RecoveryRequired => "The local print queue was reset after a database problem — printing continues.",
         _ => "",
     };
 

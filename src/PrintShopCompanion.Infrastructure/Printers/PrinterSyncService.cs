@@ -20,6 +20,7 @@ public sealed class PrinterSyncService
 {
     private readonly IPrinterService _printers;
     private readonly IPrintShopBackend _backend;
+    private readonly Core.Services.CloudWorkGate _cloudGate;
     private readonly ILogger<PrinterSyncService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CancellationTokenRegistration _registration;
@@ -38,10 +39,12 @@ public sealed class PrinterSyncService
     public PrinterSyncService(
         IPrinterService printers,
         IPrintShopBackend backend,
+        Core.Services.CloudWorkGate cloudGate,
         ILogger<PrinterSyncService> logger)
     {
         _printers = printers;
         _backend = backend;
+        _cloudGate = cloudGate;
         _logger = logger;
     }
 
@@ -51,6 +54,13 @@ public sealed class PrinterSyncService
     /// </summary>
     public async Task SyncNowAsync(CancellationToken ct = default)
     {
+        // Incident C closure: a tripped auth-verdict gate means cloud pushes
+        // would 401/403 — stop hammering until a successful call clears it.
+        if (_cloudGate.IsBlocked)
+        {
+            _logger.LogDebug("Printer sync skipped — cloud work gated ({Reason})", _cloudGate.Reason);
+            return;
+        }
         if (!_backend.IsAuthenticated)
         {
             _logger.LogDebug("Printer sync skipped — device not authenticated yet");
@@ -66,6 +76,7 @@ public sealed class PrinterSyncService
             var discovered = _printers.DiscoverPrinters();
             var entries = PrinterInventoryMapper.Map(discovered);
             await _backend.SyncPrintersAsync(entries, ct);
+            _cloudGate.Clear(); // a successful authenticated call proves the credential
             _logger.LogInformation(
                 "Printer inventory synced to backend: {Count} printers ({Duplex} duplex-capable)",
                 entries.Count, entries.Count(e => e.SupportsDuplex));

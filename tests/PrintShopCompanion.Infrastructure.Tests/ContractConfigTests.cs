@@ -62,14 +62,38 @@ public class ContractConfigTests
     }
 
     [Fact]
-    public void CommandType_All_has_exactly_seven_types()
+    public void CommandType_All_has_exactly_the_23_unified_registry_types()
     {
-        CommandType.All.Should().HaveCount(7);
+        // Unified-device-control (commands.v2): the wire allowlist mirrors the
+        // SaaS registry (printshop-saas src/lib/commands/command-types.ts)
+        // EXACTLY — 23 types: the legacy 7 (installed-base compat, ungated)
+        // plus the 16 commands.v2 types (capability-gated). This test is the
+        // drift guard: if either side adds/removes a type, this must be
+        // updated in lockstep with the SaaS registry test.
+        CommandType.All.Should().HaveCount(23);
         CommandType.All.Should().Contain(new[]
         {
+            // Legacy v1 contract §8 (ungated)
             "refresh_printers", "pause", "resume",
             "cancel_job", "retry_job", "test_print", "diagnostics",
+            // commands.v2 (advertised via CommandType.V2Capability)
+            "get_device_status", "get_printer_inventory", "get_printer_status",
+            "get_queue_summary", "get_application_version",
+            "rename_device", "rename_printer", "set_default_printer",
+            "enable_printer", "disable_printer", "apply_printer_configuration",
+            "refresh_configuration", "restart_cloud_connection",
+            "request_safe_sync", "request_application_restart", "request_queue_refresh",
         });
+    }
+
+    [Fact]
+    public void CommandType_legacy_seven_remain_ungated_and_v2_capability_is_advertised()
+    {
+        // ADR-15: the installed base (v0.0.318+) must keep working — the
+        // legacy 7 stay in the allowlist forever, and the agent advertises
+        // commands.v2 so the server can gate new types per capability.
+        CommandType.V2Capability.Should().Be("commands.v2");
+        CommandType.AdvertisedCapabilities.Should().Contain("commands.v2");
     }
 
     [Fact]

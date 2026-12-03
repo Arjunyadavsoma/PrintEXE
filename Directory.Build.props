@@ -38,7 +38,8 @@
 
     <!--
       Version is now overridable from CI via the BUILD_VERSION env var.
-      Local builds fall back to the hardcoded 0.4.3 below.
+      Local builds fall back to the hardcoded 1.0.2 below (D-8: this comment
+      previously said 0.4.3 — stale since the fallback was bumped).
       The GitHub Actions workflow sets BUILD_VERSION from the git tag
       (e.g. v0.4.3 -> 0.4.3) BEFORE calling dotnet build, so a release
       build's assembly version always matches its tag.

@@ -443,16 +443,22 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         LastRestoreWasAuthRejection = false;
         try
         {
-            var credPath = ResolveDeviceTokenPath();
-            if (!File.Exists(credPath))
+            // Unified device control (credential-format consolidation): read
+            // the credential file in EITHER format — the JSON bundle (the
+            // single coherent format, written by DeviceTokenStore AND by
+            // PersistDeviceTokenAsync since this change) or the legacy
+            // raw-token plaintext from pre-linking installs. The old raw-only
+            // reader parsed a bundle's JSON text as a bearer token → a
+            // guaranteed 401 on every restart after a ticket-link → spurious
+            // DeviceRejected / self-heal re-pair for a perfectly valid
+            // credential. Fixed: the bundle's deviceToken is extracted, and
+            // a session-only bundle (no device token) restores as unpaired.
+            var deviceToken = ReadPersistedDeviceToken();
+            if (string.IsNullOrWhiteSpace(deviceToken))
             {
-                _logger.LogInformation("No saved device token — user needs to pair");
+                _logger.LogInformation("No device token in the credential store — user needs to pair");
                 return false;
             }
-            byte[] encrypted = await File.ReadAllBytesAsync(credPath, ct);
-            byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
-                encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
-            string deviceToken = System.Text.Encoding.UTF8.GetString(plaintext);
             await PairWithDeviceTokenAsync(deviceToken, ct);
             return true;
         }
@@ -562,6 +568,573 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     }
 
     /// <summary>
+    /// Unified device control (ADR-15.5 client delta sync): cursor-aware
+    /// snapshot pull — <c>GET /companion/shop-snapshot?cursor=R</c>. The
+    /// server answers delta mode (<c>{delta:true, cursor, hasMore, changes}</c>)
+    /// when the cursor is inside the retained outbox window, or a full
+    /// snapshot (<c>{full:true, orders, analytics, cursor}</c>) otherwise
+    /// (first pull, pruned window, future cursor) — the client replaces its
+    /// state wholesale on full. Same 401/403 classification as the plain
+    /// snapshot pull (DeviceTokenRejectedException / DeviceDisabledException).
+    /// </summary>
+    public async Task<ShopSyncDelta> GetShopSnapshotDeltaAsync(long? cursor, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl(cursor is { } c && c > 0
+            ? $"companion/shop-snapshot?cursor={c}"
+            : "companion/shop-snapshot");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Shop snapshot (cursor {Cursor}): device token rejected", cursor);
+            throw await DeviceTokenRejectedAsync(resp, ct, "shop snapshot delta");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<ShopSnapshotDeltaDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d?.Shop is null)
+        {
+            _logger.LogWarning("Shop snapshot delta: no shop in response");
+            throw new InvalidOperationException("Shop snapshot delta response had no shop");
+        }
+
+        // Capture the shop identity exactly like the plain snapshot pull
+        // (a paste-token-paired device learns its REAL shop here).
+        if (_shop is null || _shop.Id == "" || _shop.Name == "(validating...)" || _shop.Name == "(restored — shop name pending first sync)")
+        {
+            var o = _opts.CurrentValue;
+            _shop = new ShopInfo
+            {
+                Id = d.Shop.Id,
+                Slug = d.Shop.Slug,
+                Name = d.Shop.Name,
+                BaseUrl = new Uri(o.BaseUrl),
+                ApiBasePath = o.ApiBasePath,
+            };
+        }
+        TryUpdatePairingMetadata(shopId: d.Shop.Id, shopName: d.Shop.Name, verified: true);
+
+        // Full mode (explicit flag or anything that is not a clean delta).
+        if (d.Delta != true)
+        {
+            return new ShopSyncDelta
+            {
+                IsFull = true,
+                Cursor = d.Cursor ?? 0,
+                ShopName = d.Shop.Name,
+                Analytics = d.Analytics is null ? null : HttpShopBackend.MapAnalytics(d.Analytics),
+                Orders = (d.Orders ?? new List<OrderDto>()).Select(HttpShopBackend.MapOrder).ToList(),
+            };
+        }
+
+        // Delta mode — map order.updated payloads with the SAME mapper the
+        // full pull uses; other kinds (job.*, shop.updated, order.deleted)
+        // carry only the entity id the client needs.
+        var changes = (d.Changes ?? new List<SyncChangeDto>()).Select(e => new SyncChangeEvent
+        {
+            Rev = e.Rev,
+            Kind = e.Kind ?? "",
+            EntityId = e.EntityId ?? "",
+            At = DateTimeOffset.TryParse(e.At, out var at) ? at : null,
+            Order = e.Payload is { } p && (e.Kind == "order.updated")
+                ? p.Deserialize<OrderDto>(Json) is { } od ? HttpShopBackend.MapOrder(od) : null
+                : null,
+        }).ToList();
+
+        return new ShopSyncDelta
+        {
+            IsFull = false,
+            Cursor = d.Cursor ?? 0,
+            HasMore = d.HasMore == true,
+            Changes = changes,
+        };
+    }
+
+    /// <summary>
+    /// Unified shopkeeper M2: GET /api/v1/companion/notifications — the
+    /// shop's notification stream pulled with the DEVICE credential
+    /// (read-only surface; same serializer the shopkeeper web route uses).
+    /// Same 401/403 classification as the snapshot pull
+    /// (DeviceTokenRejectedException / DeviceDisabledException).
+    /// </summary>
+    public async Task<DeviceNotificationsResult> GetNotificationsAsync(int limit = 50, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var bounded = Math.Clamp(limit, 1, 100);
+        var url = ApiUrl($"companion/notifications?limit={bounded}");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Companion notifications: device token rejected");
+            throw await DeviceTokenRejectedAsync(resp, ct, "companion notifications");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<CompanionNotificationsDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d?.Notifications is null)
+        {
+            _logger.LogWarning("Companion notifications: no list in response");
+            throw new InvalidOperationException("Companion notifications response had no notifications list");
+        }
+
+        var rows = d.Notifications
+            .Select(n => new DeviceNotification(
+                Id: n.Id ?? "",
+                Kind: n.Kind ?? "",
+                OrderId: n.OrderId,
+                PayloadJson: n.Payload is { } p ? p.GetRawText() : null,
+                ReadAt: DateTimeOffset.TryParse(n.ReadAt, out var readAt) ? readAt : null,
+                CreatedAt: DateTimeOffset.TryParse(n.CreatedAt, out var createdAt) ? createdAt : DateTimeOffset.MinValue))
+            .ToList();
+
+        return new DeviceNotificationsResult(rows, d.UnreadCount ?? rows.Count(r => r.IsUnread));
+    }
+
+    /// <summary>
+    /// Unified shopkeeper M4: GET /api/v1/companion/devices — the shop's
+    /// device fleet pulled with the DEVICE credential (read-only; sibling
+    /// devices are display-only). Same 401/403 classification as the
+    /// snapshot pull.
+    /// </summary>
+    public async Task<ShopDevicesResult> GetShopDevicesAsync(CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("companion/devices");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Companion devices: device token rejected");
+            throw await DeviceTokenRejectedAsync(resp, ct, "companion devices");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<CompanionDevicesDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d?.Devices is null)
+        {
+            _logger.LogWarning("Companion devices: no list in response");
+            throw new InvalidOperationException("Companion devices response had no devices list");
+        }
+
+        var rows = d.Devices
+            .Select(v => new ShopDeviceEntry(
+                DeviceId: v.Id ?? "",
+                Name: v.Name ?? "(unnamed device)",
+                IsOnline: v.IsOnline == true,
+                IsEnabled: v.IsEnabled != false,
+                ConnectedToControl: v.ConnectedToControl == true,
+                LastSeenAt: DateTimeOffset.TryParse(v.LastSeenAt, out var seen) ? seen : null,
+                Version: v.Version,
+                CreatedAt: DateTimeOffset.TryParse(v.CreatedAt, out var created) ? created : DateTimeOffset.MinValue))
+            .ToList();
+
+        return new ShopDevicesResult(rows);
+    }
+
+    private sealed class CompanionNotificationsDto
+    {
+        [JsonPropertyName("notifications")]
+        public List<CompanionNotificationDto>? Notifications { get; init; }
+
+        [JsonPropertyName("unreadCount")]
+        public int? UnreadCount { get; init; }
+    }
+
+    private sealed class CompanionNotificationDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("kind")]
+        public string? Kind { get; init; }
+
+        [JsonPropertyName("orderId")]
+        public string? OrderId { get; init; }
+
+        [JsonPropertyName("payload")]
+        public System.Text.Json.JsonElement? Payload { get; init; }
+
+        [JsonPropertyName("readAt")]
+        public string? ReadAt { get; init; }
+
+        [JsonPropertyName("createdAt")]
+        public string? CreatedAt { get; init; }
+    }
+
+    private sealed class CompanionDevicesDto
+    {
+        [JsonPropertyName("devices")]
+        public List<CompanionDeviceDto>? Devices { get; init; }
+    }
+
+    private sealed class CompanionDeviceDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("name")]
+        public string? Name { get; init; }
+
+        [JsonPropertyName("isOnline")]
+        public bool? IsOnline { get; init; }
+
+        [JsonPropertyName("isEnabled")]
+        public bool? IsEnabled { get; init; }
+
+        [JsonPropertyName("connectedToControl")]
+        public bool? ConnectedToControl { get; init; }
+
+        [JsonPropertyName("lastSeenAt")]
+        public string? LastSeenAt { get; init; }
+
+        [JsonPropertyName("version")]
+        public string? Version { get; init; }
+
+        [JsonPropertyName("createdAt")]
+        public string? CreatedAt { get; init; }
+    }
+
+    /// <summary>
+    /// Unified shopkeeper M5: GET /api/v1/companion/reports/daily — the
+    /// daily reconciliation report (web Reports page parity). A shop without
+    /// the 'reports' entitlement answers report:null — mapped to a
+    /// plan-gated result, never an error. Same 401/403 classification as
+    /// the snapshot pull.
+    /// </summary>
+    public async Task<DailyReportResult> GetDailyReportAsync(string? date = null, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl(string.IsNullOrEmpty(date) ? "companion/reports/daily" : $"companion/reports/daily?date={Uri.EscapeDataString(date)}");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Companion reports: device token rejected");
+            throw await DeviceTokenRejectedAsync(resp, ct, "companion reports");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<CompanionReportDto>>(Json, ct);
+        var d = envelope?.Data;
+        if (d?.Report is null)
+        {
+            // Plan-gated (or shop missing) — a legal, non-error state.
+            return new DailyReportResult(Report: null, Reason: d?.Reason ?? "UNAVAILABLE");
+        }
+
+        var r = d.Report;
+        return new DailyReportResult(
+            Report: new DailyReport
+            {
+                Date = r.Date ?? "",
+                Timezone = r.Timezone ?? "Asia/Kolkata",
+                Summary = new DailyReportSummary(
+                    r.Summary?.TotalOrders ?? 0,
+                    r.Summary?.VerifiedPayments ?? 0,
+                    r.Summary?.PendingPayments ?? 0,
+                    r.Summary?.CancelledOrders ?? 0,
+                    (r.Summary?.ByStatus is { } by)
+                        ? by.ToDictionary(kv => kv.Key, kv => kv.Value)
+                        : new Dictionary<string, int>()),
+                Totals = new DailyReportTotals(
+                    r.Totals?.TotalOrderValue ?? "—",
+                    r.Totals?.VerifiedCollections ?? "—",
+                    r.Totals?.Outstanding ?? "—",
+                    r.Totals?.CancelledValue ?? "—",
+                    r.Totals?.TotalOrderValuePaise ?? 0,
+                    r.Totals?.VerifiedCollectionsPaise ?? 0,
+                    r.Totals?.OutstandingPaise ?? 0,
+                    r.Totals?.CancelledValuePaise ?? 0),
+                Orders = (r.Orders ?? new List<CompanionReportOrderDto>()).Select(o => new DailyReportOrder(
+                    Id: o.Id ?? "",
+                    TokenNumber: o.TokenNumber ?? "",
+                    Status: o.Status ?? "",
+                    TotalAmount: o.TotalAmount ?? "—",
+                    TotalAmountPaise: o.TotalAmountPaise ?? 0,
+                    PaymentVerified: o.PaymentVerified == true,
+                    PaymentUtr: o.PaymentUtr,
+                    PaidAt: DateTimeOffset.TryParse(o.PaidAt, out var paid) ? paid : null,
+                    CreatedAt: DateTimeOffset.TryParse(o.CreatedAt, out var created) ? created : DateTimeOffset.MinValue))
+                    .ToList(),
+            },
+            Reason: null);
+    }
+
+    /// <summary>
+    /// Unified shopkeeper M5: GET /api/v1/companion/pricing — the shop's
+    /// ACTIVE price rules + addons (read-only). Same 401/403 classification
+    /// as the snapshot pull.
+    /// </summary>
+    public async Task<CompanionPricing> GetPricingAsync(CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("companion/pricing");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            _logger.LogWarning("Companion pricing: device token rejected");
+            throw await DeviceTokenRejectedAsync(resp, ct, "companion pricing");
+        }
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<CompanionPricingDto>>(Json, ct);
+        var d = envelope?.Data?.Pricing;
+        if (d is null)
+        {
+            _logger.LogWarning("Companion pricing: no pricing in response");
+            throw new InvalidOperationException("Companion pricing response had no pricing");
+        }
+
+        return new CompanionPricing(
+            Rules: (d.Rules ?? new List<CompanionPriceRuleDto>()).Select(r => new PriceRuleEntry(
+                Id: r.Id ?? "",
+                PaperSize: r.PaperSize ?? "",
+                PaperType: r.PaperType ?? "",
+                ColorMode: r.ColorMode ?? "",
+                Sides: r.Sides ?? "",
+                Slabs: (r.Slabs ?? new List<CompanionSlabDto>()).Select(s => new PriceSlab(
+                    s.MinPages ?? 0, s.PerPagePaise ?? 0)).ToList(),
+                EffectiveFrom: DateTimeOffset.TryParse(r.EffectiveFrom, out var from) ? from : DateTimeOffset.MinValue))
+                .ToList(),
+            Addons: (d.Addons ?? new List<CompanionAddonDto>()).Select(a => new AddonEntry(
+                Id: a.Id ?? "",
+                Kind: a.Kind ?? "",
+                Label: a.Label ?? "",
+                PricePaise: a.PricePaise ?? 0,
+                PricingUnit: a.PricingUnit ?? ""))
+                .ToList());
+    }
+
+    private sealed class CompanionReportDto
+    {
+        [JsonPropertyName("report")]
+        public CompanionReportInnerDto? Report { get; init; }
+
+        [JsonPropertyName("reason")]
+        public string? Reason { get; init; }
+    }
+
+    private sealed class CompanionReportInnerDto
+    {
+        [JsonPropertyName("date")]
+        public string? Date { get; init; }
+
+        [JsonPropertyName("timezone")]
+        public string? Timezone { get; init; }
+
+        [JsonPropertyName("summary")]
+        public CompanionReportSummaryDto? Summary { get; init; }
+
+        [JsonPropertyName("totals")]
+        public CompanionReportTotalsDto? Totals { get; init; }
+
+        [JsonPropertyName("orders")]
+        public List<CompanionReportOrderDto>? Orders { get; init; }
+    }
+
+    private sealed class CompanionReportSummaryDto
+    {
+        [JsonPropertyName("totalOrders")]
+        public int? TotalOrders { get; init; }
+
+        [JsonPropertyName("verifiedPayments")]
+        public int? VerifiedPayments { get; init; }
+
+        [JsonPropertyName("pendingPayments")]
+        public int? PendingPayments { get; init; }
+
+        [JsonPropertyName("cancelledOrders")]
+        public int? CancelledOrders { get; init; }
+
+        [JsonPropertyName("byStatus")]
+        public Dictionary<string, int>? ByStatus { get; init; }
+    }
+
+    private sealed class CompanionReportTotalsDto
+    {
+        [JsonPropertyName("totalOrderValue")]
+        public string? TotalOrderValue { get; init; }
+
+        [JsonPropertyName("verifiedCollections")]
+        public string? VerifiedCollections { get; init; }
+
+        [JsonPropertyName("outstanding")]
+        public string? Outstanding { get; init; }
+
+        [JsonPropertyName("cancelledValue")]
+        public string? CancelledValue { get; init; }
+
+        [JsonPropertyName("totalOrderValuePaise")]
+        public long? TotalOrderValuePaise { get; init; }
+
+        [JsonPropertyName("verifiedCollectionsPaise")]
+        public long? VerifiedCollectionsPaise { get; init; }
+
+        [JsonPropertyName("outstandingPaise")]
+        public long? OutstandingPaise { get; init; }
+
+        [JsonPropertyName("cancelledValuePaise")]
+        public long? CancelledValuePaise { get; init; }
+    }
+
+    private sealed class CompanionReportOrderDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("tokenNumber")]
+        public string? TokenNumber { get; init; }
+
+        [JsonPropertyName("status")]
+        public string? Status { get; init; }
+
+        [JsonPropertyName("totalAmount")]
+        public string? TotalAmount { get; init; }
+
+        [JsonPropertyName("totalAmountPaise")]
+        public long? TotalAmountPaise { get; init; }
+
+        [JsonPropertyName("paymentVerified")]
+        public bool? PaymentVerified { get; init; }
+
+        [JsonPropertyName("paymentUtr")]
+        public string? PaymentUtr { get; init; }
+
+        [JsonPropertyName("paidAt")]
+        public string? PaidAt { get; init; }
+
+        [JsonPropertyName("createdAt")]
+        public string? CreatedAt { get; init; }
+    }
+
+    private sealed class CompanionPricingDto
+    {
+        [JsonPropertyName("pricing")]
+        public CompanionPricingInnerDto? Pricing { get; init; }
+    }
+
+    private sealed class CompanionPricingInnerDto
+    {
+        [JsonPropertyName("rules")]
+        public List<CompanionPriceRuleDto>? Rules { get; init; }
+
+        [JsonPropertyName("addons")]
+        public List<CompanionAddonDto>? Addons { get; init; }
+    }
+
+    private sealed class CompanionPriceRuleDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("paperSize")]
+        public string? PaperSize { get; init; }
+
+        [JsonPropertyName("paperType")]
+        public string? PaperType { get; init; }
+
+        [JsonPropertyName("colorMode")]
+        public string? ColorMode { get; init; }
+
+        [JsonPropertyName("sides")]
+        public string? Sides { get; init; }
+
+        [JsonPropertyName("slabs")]
+        public List<CompanionSlabDto>? Slabs { get; init; }
+
+        [JsonPropertyName("effectiveFrom")]
+        public string? EffectiveFrom { get; init; }
+    }
+
+    private sealed class CompanionSlabDto
+    {
+        [JsonPropertyName("minPages")]
+        public int? MinPages { get; init; }
+
+        [JsonPropertyName("perPagePaise")]
+        public long? PerPagePaise { get; init; }
+    }
+
+    private sealed class CompanionAddonDto
+    {
+        [JsonPropertyName("id")]
+        public string? Id { get; init; }
+
+        [JsonPropertyName("kind")]
+        public string? Kind { get; init; }
+
+        [JsonPropertyName("label")]
+        public string? Label { get; init; }
+
+        [JsonPropertyName("pricePaise")]
+        public long? PricePaise { get; init; }
+
+        [JsonPropertyName("pricingUnit")]
+        public string? PricingUnit { get; init; }
+    }
+
+    private sealed class ShopSnapshotDeltaDto
+    {
+        [JsonPropertyName("shop")]
+        public SnapshotShopDto? Shop { get; init; }
+
+        [JsonPropertyName("full")]
+        public bool? Full { get; init; }
+
+        [JsonPropertyName("delta")]
+        public bool? Delta { get; init; }
+
+        [JsonPropertyName("cursor")]
+        public long? Cursor { get; init; }
+
+        [JsonPropertyName("hasMore")]
+        public bool? HasMore { get; init; }
+
+        [JsonPropertyName("changes")]
+        public List<SyncChangeDto>? Changes { get; init; }
+
+        [JsonPropertyName("orders")]
+        public List<OrderDto>? Orders { get; init; }
+
+        [JsonPropertyName("analytics")]
+        public AnalyticsDto? Analytics { get; init; }
+    }
+
+    private sealed class SyncChangeDto
+    {
+        [JsonPropertyName("rev")]
+        public long Rev { get; init; }
+
+        [JsonPropertyName("kind")]
+        public string? Kind { get; init; }
+
+        [JsonPropertyName("entityId")]
+        public string? EntityId { get; init; }
+
+        [JsonPropertyName("payload")]
+        public JsonElement? Payload { get; init; }
+
+        [JsonPropertyName("at")]
+        public string? At { get; init; }
+    }
+
+    /// <summary>
     /// Device linking (Phase 3): GET /api/v1/agents/me — the current-device
     /// status endpoint, device-token-authed. NON-SECRET response (no token
     /// material, no hashes). Used by PrintEXE for:
@@ -665,7 +1238,10 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         {
             printerName = resolvedPrinter,
             version = ThisApp.Version,
-            os = "win32"
+            os = "win32",
+            // Unified device control: keep the server's capability record
+            // current (it gates which command types may be issued to us).
+            capabilities = Core.Models.CommandType.AdvertisedCapabilities,
         };
         using var req = new HttpRequestMessage(HttpMethod.Post, url)
         {
@@ -1027,7 +1603,29 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         Directory.CreateDirectory(dir);
         var bakPath = credPath + ".bak";
 
-        byte[] plaintext = System.Text.Encoding.UTF8.GetBytes(deviceToken);
+        // Unified device control (credential-format consolidation): persist
+        // the JSON BUNDLE — the single coherent format — MERGING into any
+        // existing bundle so the session (an independent credential) and the
+        // machineId (the dedupe/re-link hint) are never wiped by a
+        // device-token write. Legacy raw content on the path is converted to
+        // the bundle here (one-way migration). Identity fields (ShopId /
+        // AgentId) come from the in-memory token when it matches — the
+        // paste-token path may not know them yet, which is fine (the first
+        // heartbeat/snapshot fills them in memory; the file stays functional).
+        var tokenToStore = (_token is not null && _token.Token == deviceToken)
+            ? _token
+            : new DeviceToken { ShopId = "", AgentId = "", Token = deviceToken, IssuedAt = DateTimeOffset.UtcNow };
+        StoredCredentials? existingBundle = null;
+        try { existingBundle = ReadPersistedBundle(); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Existing credential bundle unreadable — persisting a fresh bundle"); }
+        var bundle = (existingBundle ?? new StoredCredentials()) with
+        {
+            Session = existingBundle?.Session,      // preserved — never wiped by a token write
+            MachineId = existingBundle?.MachineId,  // preserved — the re-link dedupe hint
+            DeviceToken = tokenToStore,
+        };
+
+        byte[] plaintext = JsonSerializer.SerializeToUtf8Bytes(bundle, BundleJson);
         byte[] encrypted = System.Security.Cryptography.ProtectedData.Protect(
             plaintext, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
 
@@ -1057,11 +1655,15 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         if (!wroteTmp)
             await File.WriteAllBytesAsync(tmpPath, encrypted, ct); // final attempt surfaces the real error
 
-        // Round-trip verify the .tmp file BEFORE replacing the live credential.
-        var verify = System.Security.Cryptography.ProtectedData.Unprotect(
+        // Round-trip verify the .tmp file BEFORE replacing the live credential:
+        // DPAPI-unprotect, parse the bundle, and confirm the device token
+        // round-trips EXACTLY (the credential we'll authenticate with next
+        // launch is the one we just serialized).
+        var verifyPlain = System.Security.Cryptography.ProtectedData.Unprotect(
             await File.ReadAllBytesAsync(tmpPath, ct), null,
             System.Security.Cryptography.DataProtectionScope.CurrentUser);
-        if (System.Text.Encoding.UTF8.GetString(verify) != deviceToken)
+        var verifyBundle = JsonSerializer.Deserialize<StoredCredentials>(verifyPlain, BundleJson);
+        if (verifyBundle?.DeviceToken?.Token != deviceToken)
         {
             try { File.Delete(tmpPath); } catch { }
             throw new InvalidOperationException("DPAPI round-trip verification failed — credential not persisted");
@@ -1230,19 +1832,18 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         _restoreAttempted = true;
         try
         {
-            var credPath = ResolveDeviceTokenPath();
-            if (!File.Exists(credPath)) return;
-            byte[] encrypted = File.ReadAllBytes(credPath);
-            byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
-                encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
-            string deviceToken = System.Text.Encoding.UTF8.GetString(plaintext);
+            // Unified device control (credential-format consolidation): the
+            // lazy restore is format-aware (bundle OR legacy raw) — see
+            // RestoreAsync. A session-only bundle restores as unpaired (no
+            // device credential in it).
+            var deviceToken = ReadPersistedDeviceToken();
             if (string.IsNullOrWhiteSpace(deviceToken)) return;
             _token = new DeviceToken
             {
                 ShopId = "",
                 AgentId = "",
                 Token = deviceToken,
-                IssuedAt = File.GetLastWriteTimeUtc(credPath),
+                IssuedAt = File.GetLastWriteTimeUtc(ResolveDeviceTokenPath()),
             };
             // Phase 5 fix: the restore must also seed _shop, exactly like the
             // paste-token flow does before its validation heartbeat. Without
@@ -1328,6 +1929,55 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     /// code is null on pre-code servers — callers treat null as
     /// DEVICE_TOKEN_INVALID. Never includes token material.
     /// </summary>
+    // ─────────────────── Unified device control: desired-state config ───────────────────
+
+    /// <summary>
+    /// GET /api/v1/companion/device-config — pull the device's desired
+    /// configuration (device-level desired JSON + per-printer desired states)
+    /// and the last-acked applied version. Read-only; device-token-authed.
+    /// </summary>
+    public async Task<string> GetDeviceConfigRawAsync(CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("companion/device-config");
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            throw await DeviceTokenRejectedAsync(resp, ct);
+        await EnsureNotBackendMisconfiguredAsync(resp, ct);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(ct);
+    }
+
+    /// <summary>
+    /// POST /api/v1/companion/device-config/ack — report the desired-config
+    /// version this device has applied (monotonic server-side). Optional
+    /// structured <paramref name="applyError"/> when application failed.
+    /// </summary>
+    public async Task AckDeviceConfigAsync(int appliedVersion, string? applyError = null, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl("companion/device-config/ack");
+        var body = new Dictionary<string, object?>
+        {
+            ["appliedVersion"] = appliedVersion,
+        };
+        if (applyError is not null) body["applyError"] = applyError;
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = JsonContent.Create(body)
+        };
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            throw await DeviceTokenRejectedAsync(resp, ct);
+        await EnsureNotBackendMisconfiguredAsync(resp, ct);
+        resp.EnsureSuccessStatusCode();
+    }
+
     private async Task<DeviceTokenRejectedException> DeviceTokenRejectedAsync(
         HttpResponseMessage resp, CancellationToken ct, string? context = null)
     {
@@ -1443,6 +2093,81 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "PrintShop", "Companion", "device.dat");
         return path;
+    }
+
+    // ── Unified device control: credential-format consolidation ──
+    // The JSON bundle (DeviceTokenStore's format) is the SINGLE format on the
+    // credential path. Two readers (RestoreAsync, TryRestoreTokenFromDiskSync)
+    // and two writers (PersistDeviceTokenAsync, DeviceTokenStore.SaveAsync)
+    // all speak it; legacy raw-token plaintext is migrated transparently on
+    // read. Same serializer defaults as DeviceTokenStore (Web = camelCase).
+
+    /// <summary>Web-default JSON options — MUST match DeviceTokenStore's
+    /// options so the bundle round-trips between writers.</summary>
+    internal static readonly JsonSerializerOptions BundleJson = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// Read the DPAPI-protected credential file and return the parsed bundle,
+    /// or null when the file is absent, legacy-raw, or malformed. Internal
+    /// for the consolidation tests (InternalsVisibleTo).
+    /// </summary>
+    internal StoredCredentials? ReadPersistedBundle()
+    {
+        var credPath = ResolveDeviceTokenPath();
+        if (!File.Exists(credPath)) return null;
+        byte[] encrypted = File.ReadAllBytes(credPath);
+        byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
+            encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        var text = System.Text.Encoding.UTF8.GetString(plaintext);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (!text.TrimStart().StartsWith('{')) return null; // legacy raw format — not a bundle
+        try
+        {
+            return JsonSerializer.Deserialize<StoredCredentials>(text, BundleJson);
+        }
+        catch (JsonException)
+        {
+            return null; // malformed JSON — never guess a credential
+        }
+    }
+
+    /// <summary>
+    /// The format-aware device-token reader: the bundle's deviceToken when
+    /// the file is a bundle (null for a session-only bundle → unpaired), the
+    /// legacy raw plaintext otherwise (one-way migration on read), null when
+    /// absent/unreadable/malformed. This is the ONLY way the persisted device
+    /// credential is read now — the old raw-only reader parsed a bundle's
+    /// JSON text as a bearer token (guaranteed 401 after a ticket-link).
+    /// Malformed JSON is NEVER treated as a raw token (never guess a credential).
+    /// </summary>
+    private string? ReadPersistedDeviceToken()
+    {
+        var credPath = ResolveDeviceTokenPath();
+        if (!File.Exists(credPath)) return null;
+        try
+        {
+            byte[] encrypted = File.ReadAllBytes(credPath);
+            byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
+                encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            var text = System.Text.Encoding.UTF8.GetString(plaintext);
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            if (text.TrimStart().StartsWith('{'))
+            {
+                try
+                {
+                    return JsonSerializer.Deserialize<StoredCredentials>(text, BundleJson)?.DeviceToken?.Token;
+                }
+                catch (JsonException)
+                {
+                    return null; // malformed bundle — never guess a credential
+                }
+            }
+            return text; // legacy raw-token plaintext (pre-linking install)
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static async Task<string> Sha256Async(string path, CancellationToken ct)

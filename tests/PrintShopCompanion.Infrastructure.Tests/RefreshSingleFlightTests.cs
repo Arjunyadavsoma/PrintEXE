@@ -290,7 +290,7 @@ public class SnapshotSemanticsTests
 
     private static SyncEngine MakeEngine(IPrintShopBackend print, ShopDataStore store) =>
         new(new NoSessionShopBackend(), print, new NoOpsQueue(), store,
-            NullLogger<SyncEngine>.Instance);
+            new Core.Services.CloudWorkGate(), NullLogger<SyncEngine>.Instance);
 
     [Fact]
     public async Task Authoritative_EMPTY_snapshot_clears_stale_orders()

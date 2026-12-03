@@ -154,6 +154,23 @@
                             <TextBlock Text="since first order" Style="{StaticResource KpiSub}"/>
                         </StackPanel>
                     </Border>
+
+                    <!-- M4: companion surfaces — unread alerts + device fleet -->
+                    <Border Style="{StaticResource StatCard}">
+                        <StackPanel>
+                            <TextBlock Text="Unread alerts" Style="{StaticResource KpiLabel}" Foreground="{DynamicResource DangerBrush}"/>
+                            <TextBlock Text="{Binding UnreadNotifications}" Style="{StaticResource KpiValue}" Foreground="{DynamicResource DangerBrush}"/>
+                            <TextBlock Text="notification stream" Style="{StaticResource KpiSub}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource StatCard}">
+                        <StackPanel>
+                            <TextBlock Text="Devices online" Style="{StaticResource KpiLabel}" Foreground="{DynamicResource BrandDarkBrush}"/>
+                            <TextBlock Text="{Binding DevicesOnlineText}" Style="{StaticResource KpiValue}"/>
+                            <TextBlock Text="linked PrintEXE PCs" Style="{StaticResource KpiSub}"/>
+                        </StackPanel>
+                    </Border>
                 </WrapPanel>
 
                 <!-- Recent orders -->

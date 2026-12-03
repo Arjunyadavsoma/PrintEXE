@@ -52,11 +52,45 @@ public static class CommandType
     public const string TestPrint = "test_print";
     public const string Diagnostics = "diagnostics";
 
+    // ── Unified device control (commands.v2 — the agent advertises the
+    //    capability at register/heartbeat; the server only issues these to
+    //    agents that advertised it). Names mirror the SaaS registry
+    //    (printshop-saas src/lib/commands/command-types.ts) exactly. ──
+    public const string GetDeviceStatus = "get_device_status";
+    public const string GetPrinterInventory = "get_printer_inventory";
+    public const string GetPrinterStatus = "get_printer_status";
+    public const string GetQueueSummary = "get_queue_summary";
+    public const string GetApplicationVersion = "get_application_version";
+    public const string RenameDevice = "rename_device";
+    public const string RenamePrinter = "rename_printer";
+    public const string SetDefaultPrinter = "set_default_printer";
+    public const string EnablePrinter = "enable_printer";
+    public const string DisablePrinter = "disable_printer";
+    public const string ApplyPrinterConfiguration = "apply_printer_configuration";
+    public const string RefreshConfiguration = "refresh_configuration";
+    public const string RestartCloudConnection = "restart_cloud_connection";
+    public const string RequestSafeSync = "request_safe_sync";
+    public const string RequestApplicationRestart = "request_application_restart";
+    public const string RequestQueueRefresh = "request_queue_refresh";
+
     /// <summary>All allowlisted command types. Used by the executor to reject unsupported commands.</summary>
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         RefreshPrinters, Pause, Resume, CancelJob, RetryJob, TestPrint, Diagnostics,
+        GetDeviceStatus, GetPrinterInventory, GetPrinterStatus, GetQueueSummary,
+        GetApplicationVersion, RenameDevice, RenamePrinter, SetDefaultPrinter,
+        EnablePrinter, DisablePrinter, ApplyPrinterConfiguration, RefreshConfiguration,
+        RestartCloudConnection, RequestSafeSync, RequestApplicationRestart, RequestQueueRefresh,
     };
+
+    /// <summary>
+    /// The capability string advertised at register/heartbeat that unlocks the
+    /// v2 command set server-side (SaaS COMMAND_TYPES requiresCapability).
+    /// </summary>
+    public const string V2Capability = "commands.v2";
+
+    /// <summary>Capability list sent with register/heartbeat.</summary>
+    public static readonly string[] AdvertisedCapabilities = [V2Capability];
 
     /// <summary>True if <paramref name="type"/> is in the v1 allowlist (case-insensitive).</summary>
     public static bool IsAllowed(string? type) =>

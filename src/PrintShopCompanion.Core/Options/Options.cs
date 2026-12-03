@@ -123,6 +123,16 @@ public sealed class PrinterOptions
 
     /// <summary>Maximum number of attempts per job before marking it Failed.</summary>
     public int MaxAttempts { get; set; } = 5;
+
+    // ── Unified device control (ADR-10 desired-state): print defaults the
+    //    dashboard authors via apply_printer_configuration. Consumed by the
+    //    rendering pipeline when composing print settings for cloud jobs. ──
+
+    /// <summary>Desired default color mode (IPP keyword: monochrome|color). Null = driver default.</summary>
+    public string? DefaultColorMode { get; set; }
+
+    /// <summary>Desired default paper size (IPP media keyword, e.g. a4). Null = driver default.</summary>
+    public string? DefaultPaperSize { get; set; }
 }
 
 /// <summary>Local SQLite queue + cache paths.</summary>

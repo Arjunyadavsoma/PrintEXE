@@ -18,6 +18,9 @@ using PrintShopCompanion.Infrastructure.Backend;
 /// numbers change. KPI cards mirror the web dashboard's four headline cards
 /// (Today's orders, Today's revenue, Pending payments, Total orders) plus
 /// the print-pipeline cards (Printing, Ready).
+/// <para>Unified-shopkeeper M4: also surfaces the shop's unread-alert count
+/// and the device fleet's online/offline split — pulled with the DEVICE
+/// credential, so they work in both session and paired-device mode.</para>
 /// </summary>
 public partial class OverviewViewModel : ObservableObject
 {
@@ -43,6 +46,14 @@ public partial class OverviewViewModel : ObservableObject
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string? _errorMessage;
     [ObservableProperty] private ObservableCollection<OrderRecord> _recentOrders = new();
+
+    // ── M4 companion surfaces (device credential — both modes) ──
+    [ObservableProperty] private int _unreadNotifications;
+    [ObservableProperty] private int _devicesOnline;
+    [ObservableProperty] private int _devicesTotal;
+
+    /// <summary>"X of Y" for the Devices-online KPI card.</summary>
+    public string DevicesOnlineText => $"{DevicesOnline} of {DevicesTotal}";
 
     // ── Live projections from the store ──
     public string ShopName => _store.ShopName;
@@ -88,7 +99,13 @@ public partial class OverviewViewModel : ObservableObject
                 // 'Please sign in to view your dashboard' next to live numbers
                 // made paired shops believe the app was broken. Session-gated
                 // actions keep queueing as pending ops (SyncEngine contract).
-                if (_printBackend.IsAuthenticated) return;
+                if (_printBackend.IsAuthenticated)
+                {
+                    // Paired-device mode: the store is live via SyncEngine — only
+                    // the companion surfaces need a direct pull (M4).
+                    await PullCompanionSurfacesAsync();
+                    return;
+                }
                 ErrorMessage = "Please sign in to view your dashboard.";
                 return;
             }
@@ -106,6 +123,10 @@ public partial class OverviewViewModel : ObservableObject
                 shopName: _backend.CurrentShop?.Name ?? "My Shop",
                 analytics: analytics,
                 orders: orders);
+
+            // Session mode still has a device credential when paired — the
+            // companion surfaces are independent of the session (M4).
+            await PullCompanionSurfacesAsync();
         }
         catch (PrintShopApiException ex)
         {
@@ -118,6 +139,32 @@ public partial class OverviewViewModel : ObservableObject
             ErrorMessage = $"Connection error: {ex.Message}";
         }
         finally { IsLoading = false; }
+    }
+
+    /// <summary>
+    /// M4: pull the unread-alert count and the device fleet with the DEVICE
+    /// credential. Best-effort and non-fatal — a failure leaves the KPI
+    /// cards at their last known values (the rest of the dashboard is
+    /// store-fed and unaffected).
+    /// </summary>
+    private async Task PullCompanionSurfacesAsync()
+    {
+        if (!_printBackend.IsAuthenticated) return;
+        try
+        {
+            // limit=1: only the unreadCount aggregate matters here — the
+            // Notifications screen fetches the full stream.
+            var notifications = await _printBackend.GetNotificationsAsync(limit: 1);
+            UnreadNotifications = notifications.UnreadCount;
+        }
+        catch { /* best-effort: keep the last known count */ }
+        try
+        {
+            var fleet = await _printBackend.GetShopDevicesAsync();
+            DevicesTotal = fleet.Devices.Count;
+            DevicesOnline = fleet.Devices.Count(d => d.IsOnline && d.IsEnabled);
+        }
+        catch { /* best-effort: keep the last known fleet split */ }
     }
 
     private void OnStoreChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

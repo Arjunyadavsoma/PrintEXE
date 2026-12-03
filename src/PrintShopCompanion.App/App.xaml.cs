@@ -195,7 +195,12 @@ public partial class App : Application
                     services.AddTransient<LoginViewModel>();
                     services.AddTransient<OverviewViewModel>();
                     services.AddTransient<OrdersViewModel>();
+                    services.AddTransient<CustomersViewModel>();
+                    services.AddTransient<ReportsViewModel>();
+                    services.AddTransient<PricingViewModel>();
                     services.AddTransient<PrintersViewModel>();
+                    services.AddTransient<DevicesViewModel>();
+                    services.AddTransient<NotificationsViewModel>();
                     services.AddTransient<PrintQueueViewModel>();
                     services.AddTransient<SyncCenterViewModel>();
                     services.AddTransient<SettingsViewModel>();
@@ -205,7 +210,12 @@ public partial class App : Application
                     services.AddTransient<LoginView>();
                     services.AddTransient<OverviewView>();
                     services.AddTransient<OrdersView>();
+                    services.AddTransient<CustomersView>();
+                    services.AddTransient<ReportsView>();
+                    services.AddTransient<PricingView>();
                     services.AddTransient<PrintersView>();
+                    services.AddTransient<DevicesView>();
+                    services.AddTransient<NotificationsView>();
                     services.AddTransient<PrintQueueView>();
                     services.AddTransient<SyncCenterView>();
                     services.AddTransient<SettingsView>();
@@ -219,6 +229,35 @@ public partial class App : Application
             // StartAsync is synchronous-safe (it doesn't use the Dispatcher)
             _host.StartAsync().Wait();
             Log.Information("DI host started");
+
+            // Unified device control (ADR-14.4): wire the host hook for
+            // request_application_restart. SAFE RESTART ONLY — never
+            // mid-print-job: the guard checks the JobProcessor's in-flight
+            // flag; a busy processor defers honestly instead of killing a
+            // live spooler submission. The relaunch goes through the normal
+            // Shutdown path so OnExit stops the host cleanly.
+            var remoteHooks = _host.Services.GetRequiredService<PrintShopCompanion.Core.Services.RemoteControlHooks>();
+            remoteHooks.RequestApplicationRestart = ct =>
+            {
+                var processor = _host.Services.GetRequiredService<JobProcessor>();
+                if (processor.IsProcessing)
+                {
+                    Log.Information("request_application_restart: deferred — a print job is in flight");
+                    return Task.FromResult(
+                        "deferred: a print job is in flight — restart NOT executed; re-issue the command after the current job completes");
+                }
+                Log.Information("request_application_restart: scheduling safe restart (no print in flight)");
+                _ = Dispatcher.BeginInvoke(() => RestartApplicationSafely());
+                return Task.FromResult(
+                    "restart scheduled: no print job in flight; the app will exit and relaunch");
+            };
+
+            // Unified device control (target-state extensions): wire the
+            // observers that drive the three NEW DeviceLinkState phases —
+            // Offline (prolonged disconnection, distinct from Reconnecting),
+            // RecoveryRequired (local queue DB quarantined/reset), and the
+            // Updating transitions (wired in MainWindow's update banner).
+            WireDeviceStateObservers();
 
             // v0.7.20 (FIX: session persistence): HttpShopBackend.RefreshAsync
             // rotates the single-use refresh token in memory only — the old
@@ -1313,6 +1352,15 @@ public partial class App : Application
     /// </summary>
     private void HandleDeviceCredentialRejected(Exception ex, string source)
     {
+        // Unified device control (Incident C closure): stop ALL non-essential
+        // cloud work — PrinterSyncService/SyncEngine consult this gate.
+        try
+        {
+            _host?.Services.GetRequiredService<PrintShopCompanion.Core.Services.CloudWorkGate>()
+                .Trip("device-credential-rejected");
+        }
+        catch { /* the gate is best-effort; the breaker itself already ran */ }
+
         if (System.Threading.Interlocked.Exchange(ref _credentialRejectionHandled, 1) == 1) return;
         Log.Warning(ex,
             "Device credential REJECTED by backend ({Source}) — circuit breaker: stopping heartbeat + command poll, clearing device credential, transitioning to DeviceRejected",
@@ -1357,6 +1405,16 @@ public partial class App : Application
     /// </summary>
     private void HandleDeviceDisabled(DeviceDisabledException ex, string source)
     {
+        // Unified device control (Incident C closure): same gate for the
+        // disabled verdict (403 DEVICE_DISABLED) — cloud work stops until
+        // the device is re-enabled (the 60s watch clears the gate on success).
+        try
+        {
+            _host?.Services.GetRequiredService<PrintShopCompanion.Core.Services.CloudWorkGate>()
+                .Trip("device-disabled");
+        }
+        catch { /* best-effort */ }
+
         if (System.Threading.Interlocked.Exchange(ref _credentialRejectionHandled, 1) == 1) return;
         Log.Warning(ex,
             "Device DISABLED by the shop administrator ({Source}) — stopping heartbeat + command poll. The credential is kept; ask the shopkeeper to re-enable this device from /shop/devices.",
@@ -1516,6 +1574,124 @@ public partial class App : Application
             dueTime: TimeSpan.FromSeconds(60),
             period: TimeSpan.FromSeconds(60));
         Log.Information("Disabled-recovery watch started (heartbeat probe every 60s until the device is re-enabled)");
+    }
+
+    /// <summary>
+    /// Unified device control (target-state extensions): the observers that
+    /// drive the three NEW <see cref="DeviceLinkPhase"/> states.
+    /// <list type="bullet">
+    /// <item><b>Offline</b> — SyncEngine.OnlineStatusChanged feeds
+    ///   DeviceLinkState.NoteCloudConnectivity; a 60s evaluation timer
+    ///   promotes an outage that outlasts the offline window (2 minutes,
+    ///   well past the server's own 90s presence cutoff) from
+    ///   Reconnecting/NetworkUnavailable to Offline (local-only operation).
+    ///   A restored connection returns Offline → Linked.</item>
+    /// <item><b>RecoveryRequired</b> — DatabaseRecoveryState.StatusChanged
+    ///   (Degraded/StorageFailing/Recovered) transitions the link state so
+    ///   the shopkeeper sees the local queue DB was quarantined/reset.
+    ///   Auth/rejection verdicts are never overridden.</item>
+    /// </list>
+    /// (Updating is wired in MainWindow's update-banner state handler.)
+    /// </summary>
+    private void WireDeviceStateObservers()
+    {
+        try
+        {
+            var linkState = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Linking.DeviceLinkState>();
+
+            // ── Offline vs Reconnecting ──
+            var sync = _host.Services.GetRequiredService<SyncEngine>();
+            sync.OnlineStatusChanged += online =>
+                linkState.NoteCloudConnectivity(online);
+            _offlineEvalTimer = new System.Threading.Timer(
+                _ => linkState.EvaluateOfflineTransition(TimeSpan.FromMinutes(2)),
+                null, dueTime: TimeSpan.FromSeconds(60), period: TimeSpan.FromSeconds(60));
+            Log.Information("Device-state observers wired (offline evaluation every 60s)");
+
+            // ── RecoveryRequired ──
+            var recovery = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Queue.DatabaseRecoveryState>();
+            recovery.StatusChanged += status =>
+            {
+                if (status is PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.Degraded
+                    or PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.StorageFailing
+                    or PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.Recovered)
+                {
+                    // Never override an auth verdict (T-series invariant).
+                    if (linkState.State is PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceRejected
+                        or PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.DeviceDisabled) return;
+                    linkState.Transition(
+                        PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.RecoveryRequired,
+                        message: status == PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.Recovered
+                            ? "Local queue database recovered after corruption (a fresh queue was created; the quarantined copy is in the logs)"
+                            : $"Local queue database is {status.ToString().ToLowerInvariant()} — diagnostics shows details; printing continues");
+                    Log.Warning("DeviceLinkState → RecoveryRequired (queue DB status: {Status}, quarantine: {Path})",
+                        status, recovery.LastQuarantinedPath ?? "(none)");
+                }
+                else if (status == PrintShopCompanion.Infrastructure.Queue.RecoveryStatus.Healthy
+                         && linkState.IsRecoveryRequired)
+                {
+                    linkState.Transition(
+                        PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Linked,
+                        message: "Local queue database healthy again");
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            // Observers are best-effort UX surfacing — never block startup.
+            Log.Warning(ex, "Device-state observers failed to wire (non-fatal)");
+        }
+    }
+
+    private System.Threading.Timer? _offlineEvalTimer;
+
+    /// <summary>
+    /// Unified device control (request_application_restart, ADR-14.4): exit
+    /// this instance and relaunch it via a DETACHED helper process that first
+    /// waits for OUR pid to exit — the single-instance mutex and file locks
+    /// only release on process exit, so the relaunch must not race the
+    /// shutdown. Runs through the normal <see cref="Shutdown"/> path so
+    /// <see cref="OnExit"/> stops the host, cancels background work, and
+    /// flushes logs exactly like a manual close. Callers must have verified
+    /// <see cref="JobProcessor.IsProcessing"/> is false (no print in flight).
+    /// </summary>
+    private void RestartApplicationSafely()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (exe is not null)
+            {
+                var pid = Environment.ProcessId;
+                // Wait-Process is deterministic (unlike a fixed sleep): the
+                // helper blocks until our pid is gone, THEN starts the new
+                // instance. -ErrorAction SilentlyContinue covers the race
+                // where we exit before the helper attaches.
+                var script =
+                    "Wait-Process -Id " + pid + " -ErrorAction SilentlyContinue; " +
+                    "Start-Process -FilePath '" + exe.Replace("'", "''") + "'";
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -Command \"" + script + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                });
+                Log.Information("Safe restart: relaunch helper spawned (waits for pid {Pid}); shutting down", pid);
+            }
+            else
+            {
+                Log.Warning("Safe restart: Environment.ProcessPath unavailable — exiting without relaunch");
+            }
+        }
+        catch (Exception ex)
+        {
+            // NEVER a fake success: if the helper could not be spawned we
+            // still exit (the command's result was already reported as
+            // scheduled), and the log records the relaunch failure honestly.
+            Log.Error(ex, "Safe restart: failed to spawn the relaunch helper — exiting anyway");
+        }
+        Shutdown();
     }
 
     protected override void OnExit(ExitEventArgs e)

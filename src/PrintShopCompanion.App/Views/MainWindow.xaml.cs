@@ -123,7 +123,7 @@ public partial class MainWindow : Window
         //      (WPF returns the UnsetValue sentinel object) leaves the
         //      button's XAML-assigned style in place instead of crashing.
         var navHighlight = current == "OrderDetails" ? "Orders" : current;
-        foreach (var name in new[] { "Overview", "Orders", "PrintQueue", "Printers", "SyncCenter", "Diagnostics", "Settings" })
+        foreach (var name in new[] { "Overview", "Orders", "Customers", "PrintQueue", "Printers", "Devices", "SyncCenter", "Notifications", "Reports", "Pricing", "Diagnostics", "Settings" })
         {
             var btn = FindName("Nav" + name) as Button;
             if (btn == null) continue;
@@ -153,9 +153,14 @@ public partial class MainWindow : Window
             "Login" => _services.GetRequiredService<LoginView>(),
             "Overview" => _services.GetRequiredService<OverviewView>(),
             "Orders" => _services.GetRequiredService<OrdersView>(),
+            "Customers" => _services.GetRequiredService<CustomersView>(),
             "PrintQueue" => _services.GetRequiredService<PrintQueueView>(),
             "Printers" => _services.GetRequiredService<PrintersView>(),
+            "Devices" => _services.GetRequiredService<DevicesView>(),
             "SyncCenter" => _services.GetRequiredService<SyncCenterView>(),
+            "Notifications" => _services.GetRequiredService<NotificationsView>(),
+            "Reports" => _services.GetRequiredService<ReportsView>(),
+            "Pricing" => _services.GetRequiredService<PricingView>(),
             "Diagnostics" => _services.GetRequiredService<DiagnosticsView>(),
             "DeviceLink" => _services.GetRequiredService<DeviceLinkView>(),
             "Settings" => _services.GetRequiredService<SettingsView>(),
@@ -219,7 +224,46 @@ public partial class MainWindow : Window
             return;
         }
         UpdateBannerState(state, StateToLabel(state));
+
+        // Unified device control (Updating phase): the install window
+        // (Installing → Restarting) parks the device-link state machine in
+        // Updating so the UI can say why cloud work is paused; a FAILED
+        // install restores the prior phase (a successful one ends in app
+        // restart — fresh state on relaunch). Never overrides auth verdicts.
+        try
+        {
+            var linkState = _services.GetService(typeof(PrintShopCompanion.Infrastructure.Linking.DeviceLinkState))
+                as PrintShopCompanion.Infrastructure.Linking.DeviceLinkState;
+            if (linkState is not null)
+            {
+                if (state is UpdateState.Installing or UpdateState.Restarting)
+                {
+                    if (linkState.State != PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Updating)
+                    {
+                        _preUpdatePhase = linkState.State;
+                        linkState.Transition(
+                            PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Updating,
+                            message: StateToLabel(state));
+                    }
+                }
+                else if (state is UpdateState.Failed or UpdateState.UpToDate or UpdateState.Idle)
+                {
+                    if (linkState.State == PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase.Updating
+                        && _preUpdatePhase is { } prior)
+                    {
+                        linkState.Transition(prior,
+                            message: state == UpdateState.Failed
+                                ? "Update failed — previous version still running"
+                                : null);
+                        _preUpdatePhase = null;
+                    }
+                }
+            }
+        }
+        catch { /* state surfacing is best-effort — never break the update flow */ }
     }
+
+    private PrintShopCompanion.Infrastructure.Linking.DeviceLinkPhase? _preUpdatePhase;
 
     private static string StateToLabel(UpdateState state) => state switch
     {
