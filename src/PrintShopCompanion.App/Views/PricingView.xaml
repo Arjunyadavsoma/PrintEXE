@@ -32,6 +32,7 @@
                 <!-- Price rules -->
                 <TextBlock Text="Print pricing (active)" Style="{StaticResource SectionHeadingText}"/>
                 <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,0,20">
+                    <StackPanel>
                     <ItemsControl ItemsSource="{Binding Rules}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -59,11 +60,13 @@
                                 Visibility="{Binding Rules.Count, Converter={StaticResource ZeroToVis}}">
                         <TextBlock Text="No active price rules" Style="{StaticResource BodyText}" HorizontalAlignment="Center"/>
                     </StackPanel>
+                    </StackPanel>
                 </Border>
 
                 <!-- Add-ons -->
                 <TextBlock Text="Add-on services (active)" Style="{StaticResource SectionHeadingText}"/>
                 <Border Style="{StaticResource Card}" Padding="0">
+                    <StackPanel>
                     <ItemsControl ItemsSource="{Binding Addons}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -83,6 +86,7 @@
                     <StackPanel HorizontalAlignment="Center" Margin="0,24"
                                 Visibility="{Binding Addons.Count, Converter={StaticResource ZeroToVis}}">
                         <TextBlock Text="No active add-on services" Style="{StaticResource BodyText}" HorizontalAlignment="Center"/>
+                    </StackPanel>
                     </StackPanel>
                 </Border>
 
