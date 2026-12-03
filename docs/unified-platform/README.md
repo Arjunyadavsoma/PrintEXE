@@ -31,7 +31,7 @@ Unified Multi-Device Control (in review, PR #5) — see
 | M1 Unified Device Control | 23-type CommandExecutor, CloudWorkGate, delta sync, credential consolidation | **In review** (this PR) |
 | M2 Notifications | `NotificationsView`/`ViewModel` + `GetNotificationsAsync` device surface + conservative toasts | **In this PR** |
 | M4 Devices | `DevicesView`/`ViewModel` + `GetShopDevicesAsync` surface + self-actions (reconnect, sync now) | **In this PR** |
-| M4 Dashboard enrichment | cloud orders/revenue/devices/printers on the dashboard | Next |
+| M4 Dashboard enrichment | Overview (the live landing dashboard) gains unread-alerts + device-fleet KPI cards via the companion surfaces | **In this PR** |
 | M5 Shopkeeper modules | Customers, Pricing, Reports, Account, Shop settings | Next (gated on SaaS companion extensions) |
 
 ## Code locations (this repo)
@@ -63,7 +63,7 @@ Unified Multi-Device Control (in review, PR #5) — see
 
 | ID | Finding | Status |
 |---|---|---|
-| D-5 | Dashboard is scaffold-grade (local queue counts only) | Open — M4 dashboard enrichment |
+| D-5 | Dashboard is scaffold-grade (local queue counts only) | **Closed in this PR for the LIVE dashboard** — Overview (the landing page) already mirrors the web KPIs via the store and now also shows unread alerts + the device fleet. Note: `DashboardView`/`ViewModel` turned out to be an orphaned scaffold (not registered in DI or navigation) — a separate cleanup decision, not enriched |
 | D-6 | Missing views: Customers, Pricing, Reports, in-app Notifications, Account, Shop settings | **Notifications + Devices closed in this PR**; the rest → M5 |
 | D-7 | Updater asset-name question (`PrintShopCompanion-portable.zip` vs `PrintEXE-vX.Y.Z-win-x64.zip`) | **Verified NOT a defect** — CI creates a byte-identical portable copy and the release job refuses to publish without it (checked `build-windows.yml` release job, this branch) |
 | D-8 | `Directory.Build.props` stale "0.4.3" comment beside the 1.0.2 fallback | **Fixed in this PR** |
