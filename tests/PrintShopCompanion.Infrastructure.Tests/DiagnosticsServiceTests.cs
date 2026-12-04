@@ -63,12 +63,12 @@ public sealed class DiagnosticsServiceTests
     /// fail on net10.0-windows only (run 319). Same isolation pattern as
     /// AgentContractTests / SelfHealContractTests.
     /// </summary>
-    private static StorageOptions HermeticStorageOptions(string root) => new()
+    private StorageOptions HermeticStorageOptions(string root) => new()
     {
         DeviceTokenPath = Path.Combine(root, "Security", "device.dat"),
     };
 
-    private static DiagnosticsService NewService(string root, string baseUrl, SqliteJobQueue queue)
+    private DiagnosticsService NewService(string root, string baseUrl, SqliteJobQueue queue)
     {
         var backend = new HttpPrintShopBackend(
             new HttpClient { BaseAddress = new Uri(baseUrl) },

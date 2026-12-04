@@ -24,7 +24,7 @@ public class PairingTicketValidationTests
     /// instances constructed in this test share one state, mirroring DI.</summary>
     private readonly AuthSessionState _authState = new();
 
-    private static HttpPrintShopBackend MakeBackend(HttpMessageHandler? handler = null)
+    private HttpPrintShopBackend MakeBackend(HttpMessageHandler? handler = null)
     {
         // Default handler: a stub that returns 401 UNAUTHORIZED so tests that
         // get past local validation don't hit the real network (which is

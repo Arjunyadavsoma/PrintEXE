@@ -135,7 +135,7 @@ public class AuthSessionStateDiTests
     public void Session_restored_on_one_instance_is_visible_to_a_freshly_resolved_instance()
     {
         using var provider = BuildProvider().Provider;
-        var loginInstance = provider.GetRequiredService<IShopBackend>();
+        var loginInstance = (HttpShopBackend)provider.GetRequiredService<IShopBackend>();
         loginInstance.RestoreSession(Session("access-1", "refresh-1"));
 
         // The Dec-4 crash: a FRESH resolution (exactly what LinkingService's
@@ -156,7 +156,7 @@ public class AuthSessionStateDiTests
                 : Json(HttpStatusCode.OK, """{"success":true,"data":{}}""");
 
         // 1. The user signs in (or restores) on the LOGIN instance.
-        var loginInstance = provider.GetRequiredService<IShopBackend>();
+        var loginInstance = (HttpShopBackend)provider.GetRequiredService<IShopBackend>();
         loginInstance.RestoreSession(Session("access-token-A", "refresh-1"));
 
         // 2. The Link action resolves a DIFFERENT instance (the historical
@@ -217,8 +217,10 @@ public class AuthSessionStateDiTests
 
         a.SignOutAsync().Wait();
         b.IsAuthenticated.Should().BeFalse("sign-out must clear the SHARED session");
+        // .Wait() wraps in AggregateException — assert on the INNER exception.
         Action authed = () => ((IShopBackend)b).GetCurrentUserAsync().Wait();
-        authed.Should().Throw<InvalidOperationException>()
+        authed.Should().Throw<AggregateException>()
+            .WithInnerException<InvalidOperationException>()
             .WithMessage("*Not signed in*", "after a real sign-out the exception is CORRECT — the bug was throwing while signed IN");
     }
 

@@ -82,7 +82,7 @@ public class PairingSecretSanitizerTests
 
     // ─────────── backend entry points send the CLEANED secret ───────────
 
-    private static (HttpPrintShopBackend Backend, CapturingHandler Handler) MakeBackend(
+    private (HttpPrintShopBackend Backend, CapturingHandler Handler) MakeBackend(
         string responseBody, System.Net.HttpStatusCode status)
     {
         var handler = new CapturingHandler(responseBody, status);

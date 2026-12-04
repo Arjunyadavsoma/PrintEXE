@@ -62,7 +62,7 @@ public sealed class SelfHealContractTests : IDisposable
             layout);
     }
 
-    private static HttpShopBackend NewShopClient(string baseUrl)
+    private HttpShopBackend NewShopClient(string baseUrl)
     {
         return new HttpShopBackend(
             new HttpClient { BaseAddress = new Uri(baseUrl) },
