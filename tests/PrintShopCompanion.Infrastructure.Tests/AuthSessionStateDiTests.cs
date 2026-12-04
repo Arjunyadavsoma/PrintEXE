@@ -96,6 +96,10 @@ public class AuthSessionStateDiTests
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.AddLogging();
+        // The backend resolves its URL from BackendOptions — configure one so
+        // ApiUrl() never throws (the scripted handler intercepts all traffic;
+        // the URL is never actually dialed).
+        services.Configure<BackendOptions>(o => o.BaseUrl = "http://di-state-test.local");
         // The singleton the 2026-12-04 fix introduced.
         services.AddSingleton<AuthSessionState>();
         services.AddHttpClient<IShopBackend, HttpShopBackend>((sp, _) => { })
