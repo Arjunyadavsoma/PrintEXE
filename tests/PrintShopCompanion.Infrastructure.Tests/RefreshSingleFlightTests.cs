@@ -34,10 +34,6 @@ using Xunit;
 /// </summary>
 public class RefreshSingleFlightTests
 {
-    /// <summary>Per-test shared auth state (2026-12-04 fix): all backend
-    /// instances constructed in this test share one state, mirroring DI.</summary>
-    private readonly AuthSessionState _authState = new();
-
     private sealed class FakeOptionsMonitor : IOptionsMonitor<BackendOptions>
     {
         public FakeOptionsMonitor(BackendOptions value) => CurrentValue = value;

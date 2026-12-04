@@ -29,6 +29,10 @@ internal sealed class StubOptionsMonitor<TValue> : Microsoft.Extensions.Options.
 /// </summary>
 public sealed class DiagnosticsServiceTests
 {
+    /// <summary>Per-test shared auth state (2026-12-04 fix): all backend
+    /// instances constructed in this test share one state, mirroring DI.</summary>
+    private readonly AuthSessionState _authState = new();
+
     private static string NewTempDir()
     {
         var dir = Path.Combine(Path.GetTempPath(), "psh-diag-tests-" + Guid.NewGuid().ToString("N"));

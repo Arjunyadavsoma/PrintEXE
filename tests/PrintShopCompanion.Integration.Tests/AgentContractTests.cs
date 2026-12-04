@@ -17,6 +17,10 @@ using Xunit;
 /// </summary>
 public sealed class AgentContractTests : IDisposable
 {
+    /// <summary>Per-test shared auth state (2026-12-04 fix): all backend
+    /// instances constructed in this test share one state, mirroring DI.</summary>
+    private readonly AuthSessionState _authState = new();
+
     private readonly FakePrintelyxBackend _backend;
     private readonly HttpPrintShopBackend _client;
     private readonly string _root;
