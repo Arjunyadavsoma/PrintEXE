@@ -21,12 +21,17 @@ using PrintShopCompanion.Core.Options;
 public sealed class DeviceTokenStore : ICredentialStore
 {
     private readonly string _path;
+    // v0.8.0 (Phase 0.3 fix): the RAW device-token file (rotation writes,
+    // restore reads) — cleared together with the bundle on logout so a raw
+    // token can never outlive its session.
+    private readonly string _rawTokenPath;
     private readonly ILogger<DeviceTokenStore> _logger;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public DeviceTokenStore(LocalStorageLayout layout, ILogger<DeviceTokenStore> logger)
     {
         _path = layout.DeviceTokenPath;
+        _rawTokenPath = layout.RawDeviceTokenPath;
         _logger = logger;
 
         // v0.5 migration: move the old device.dat from %AppData% to the new
@@ -176,6 +181,23 @@ public sealed class DeviceTokenStore : ICredentialStore
         if (File.Exists(_path))
         {
             try { File.Delete(_path); _logger.LogInformation("Credentials cleared"); } catch { /* ignore */ }
+        }
+        // v0.8.0 (Phase 0.3 fix): logout must also destroy the RAW device
+        // token file — previously only the JSON bundle was cleared, so a
+        // raw-format token written by rotation survived logout and the next
+        // launch's restore resurrected an unlogged session (the "logout
+        // failed to clear the credential" defect class from the incident
+        // log).
+        if (File.Exists(_rawTokenPath))
+        {
+            try
+            {
+                File.Delete(_rawTokenPath);
+                try { if (File.Exists(_rawTokenPath + ".bak")) File.Delete(_rawTokenPath + ".bak"); } catch { }
+                try { if (File.Exists(_path + ".bak")) File.Delete(_path + ".bak"); } catch { }
+                _logger.LogInformation("Raw device token cleared");
+            }
+            catch { /* ignore */ }
         }
         return Task.CompletedTask;
     }

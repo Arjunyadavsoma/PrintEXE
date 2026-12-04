@@ -457,16 +457,15 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         LastRestoreWasAuthRejection = false;
         try
         {
-            var credPath = ResolveDeviceTokenPath();
-            if (!File.Exists(credPath))
+            // v0.8.0 (Phase 0.3 fix): format-aware read — raw file first, then
+            // the legacy shared file with bundle extraction. A JSON bundle at
+            // the legacy path is no longer mis-sent as the token itself.
+            var deviceToken = await TryReadPersistedTokenAsync(ct);
+            if (string.IsNullOrWhiteSpace(deviceToken))
             {
                 _logger.LogInformation("No saved device token — user needs to pair");
                 return false;
             }
-            byte[] encrypted = await File.ReadAllBytesAsync(credPath, ct);
-            byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
-                encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
-            string deviceToken = System.Text.Encoding.UTF8.GetString(plaintext);
             await PairWithDeviceTokenAsync(deviceToken, ct);
             return true;
         }
@@ -959,7 +958,33 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         {
             var credPath = ResolveDeviceTokenPath();
             if (File.Exists(credPath)) File.Delete(credPath);
+            try { if (File.Exists(credPath + ".bak")) File.Delete(credPath + ".bak"); } catch { }
             _logger.LogInformation("Device token deleted from {Path}", credPath);
+
+            // v0.8.0 (Phase 0.3 fix): a legacy RAW-format file at the shared
+            // bundle path (written by pre-v0.8.0 rotations) must also go —
+            // otherwise the next restore would resurrect the revoked token.
+            // Only delete it when it is NOT the JSON bundle (deleting the
+            // bundle here would destroy the user's session — logout owns
+            // that via DeviceTokenStore.ClearAsync).
+            if (_layout is not null)
+            {
+                var sharedPath = _layout.DeviceTokenPath;
+                if (File.Exists(sharedPath) && !string.Equals(sharedPath, credPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var plain = ProtectedData.Unprotect(
+                            File.ReadAllBytes(sharedPath), null, DataProtectionScope.CurrentUser);
+                        if (!System.Text.Encoding.UTF8.GetString(plain).TrimStart().StartsWith('{'))
+                        {
+                            File.Delete(sharedPath);
+                            _logger.LogInformation("Legacy raw-format token file removed from {Path}", sharedPath);
+                        }
+                    }
+                    catch { /* unreadable file — leave it; the server already revoked the token */ }
+                }
+            }
         }
         catch (Exception ex) { _logger.LogWarning(ex, "Failed to delete device token file"); }
         _auth.ClearDeviceToken(); _device = null; _shop = null;
@@ -1249,12 +1274,9 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         if (_auth.HasDeviceToken) return;
         try
         {
-            var credPath = ResolveDeviceTokenPath();
-            if (!File.Exists(credPath)) return;
-            byte[] encrypted = File.ReadAllBytes(credPath);
-            byte[] plaintext = System.Security.Cryptography.ProtectedData.Unprotect(
-                encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
-            string deviceToken = System.Text.Encoding.UTF8.GetString(plaintext);
+            // v0.8.0 (Phase 0.3 fix): format-aware read (raw file first, then
+            // the legacy shared file with bundle extraction).
+            var deviceToken = TryReadPersistedToken();
             if (string.IsNullOrWhiteSpace(deviceToken)) return;
             // 2026-12-04 fix: the restored credential goes into the SHARED
             // AuthSessionState — previously it only fixed THIS instance and
@@ -1266,7 +1288,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
                 ShopId = "",
                 AgentId = "",
                 Token = deviceToken,
-                IssuedAt = File.GetLastWriteTimeUtc(credPath),
+                IssuedAt = DateTimeOffset.UtcNow,
             });
             // Phase 5 fix: the restore must also seed _shop, exactly like the
             // paste-token flow does before its validation heartbeat. Without
@@ -1456,18 +1478,106 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     /// </summary>
     private string ResolveDeviceTokenPath()
     {
-        // v0.5: use LocalStorageLayout.DeviceTokenPath if the layout is
-        // available (the new %LocalAppData%\PrintShop\Companion\Security\
-        // device.dat path). Fall back to the old %AppData% path for
+        // v0.8.0 (Phase 0.3 fix): the RAW token file is now SEPARATE from the
+        // JSON credential bundle — rotation writes here, and the bundle
+        // (session + token snapshot) that DeviceTokenStore owns is never
+        // clobbered by a raw write. When the layout is available use its
+        // dedicated raw path; fall back to the old %AppData% path for
         // backward compat with tests that don't inject the layout.
         if (_layout is not null)
-            return _layout.DeviceTokenPath;
+            return _layout.RawDeviceTokenPath;
 
         var o = _opts.CurrentValue;
         var path = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "PrintShop", "Companion", "device.dat");
         return path;
+    }
+
+    /// <summary>
+    /// v0.8.0 (Phase 0.3 fix): format-aware device-token read. Returns the
+    /// best persisted raw token, or null when nothing restorable exists.
+    /// Read order:
+    /// <list type="number">
+    /// <item><c>RawDeviceTokenPath</c> — the current raw-format file (written
+    /// by rotation / PersistDeviceTokenAsync since v0.8.0).</item>
+    /// <item>Legacy shared file (<c>layout.DeviceTokenPath</c>) — BEFORE
+    /// v0.8.0 rotation and the bundle writer both targeted this path. If
+    /// the decrypted plaintext starts with <c>{</c> it is the JSON bundle:
+    /// extract <c>deviceToken.token</c> instead of sending JSON as a token
+    /// (the guaranteed-401 collision). Otherwise it is a legacy raw-format
+    /// file — use it as-is.</item>
+    /// </list>
+    /// </summary>
+    private async Task<string?> TryReadPersistedTokenAsync(CancellationToken ct)
+    {
+        // The persisted files are tiny (hundreds of bytes) and DPAPI is a
+        // sync Win32 API — run the sync core off the caller's context.
+        return await Task.Run(() => TryReadPersistedToken(), ct);
+    }
+
+    /// <summary>Synchronous core shared by RestoreAsync and the lazy restore.</summary>
+    private string? TryReadPersistedToken()
+    {
+        var rawPath = ResolveDeviceTokenPath();
+        if (File.Exists(rawPath))
+        {
+            try
+            {
+                var rawPlain = ProtectedData.Unprotect(
+                    File.ReadAllBytes(rawPath), null, DataProtectionScope.CurrentUser);
+                var token = System.Text.Encoding.UTF8.GetString(rawPlain);
+                if (!string.IsNullOrWhiteSpace(token) && !token.TrimStart().StartsWith('{'))
+                    return token;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Raw device-token file at {Path} failed to load — trying legacy locations", rawPath);
+            }
+        }
+
+        // Legacy shared file (pre-v0.8.0 rotation writes / login bundles).
+        if (_layout is not null)
+        {
+            var sharedPath = _layout.DeviceTokenPath;
+            if (File.Exists(sharedPath) && !string.Equals(sharedPath, rawPath, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var plain = ProtectedData.Unprotect(
+                        File.ReadAllBytes(sharedPath), null, DataProtectionScope.CurrentUser);
+                    var text = System.Text.Encoding.UTF8.GetString(plain).TrimStart();
+                    if (text.StartsWith('{'))
+                    {
+                        // JSON bundle — extract the embedded device token
+                        // instead of mis-parsing the whole bundle as a token.
+                        var bundle = JsonSerializer.Deserialize<BundleDto>(text);
+                        var t = bundle?.DeviceToken?.Token;
+                        if (!string.IsNullOrWhiteSpace(t)) return t;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        return text; // legacy raw-format file
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Legacy credential file at {Path} failed to load", sharedPath);
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Shape of the JSON credential bundle for format-aware restore.</summary>
+    private sealed class BundleDto
+    {
+        public BundleDeviceTokenDto? DeviceToken { get; set; }
+    }
+
+    private sealed class BundleDeviceTokenDto
+    {
+        public string? Token { get; set; }
     }
 
     private static async Task<string> Sha256Async(string path, CancellationToken ct)

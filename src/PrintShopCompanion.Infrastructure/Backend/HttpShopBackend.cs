@@ -43,6 +43,21 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
     private readonly AuthSessionState _auth;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>
+    /// Write-side serializer for routes whose zod schema declares fields as
+    /// <c>.optional()</c> but NOT <c>.nullable()</c> — a literal JSON null
+    /// fails validation with 400 VALIDATION_ERROR (the exact defect class
+    /// that broke <c>agents/jobs/[id]/status</c> reporting once; see
+    /// HttpPrintShopBackend.JsonWrite for the sibling fix). The
+    /// <c>agents/register</c> payload has nullable <c>os/version/printerName/
+    /// machineId</c> — those nulls must be OMITTED, not serialized.
+    /// Internal so tests can assert the omission.
+    /// </summary>
+    internal static readonly JsonSerializerOptions JsonOmitNulls = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
     public HttpShopBackend(HttpClient http, IOptionsMonitor<BackendOptions> opts, ILogger<HttpShopBackend> logger, AuthSessionState auth)
     {
         _http = http;
@@ -368,7 +383,7 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
             platform = platform ?? "windows",
             appVersion = appVersion ?? version,
             machineId,
-        });
+        }, JsonOmitNulls);
         var dto = await ReadEnvelopeAsync<RegisterAgentResponseDto>(resp, ct);
         return new DeviceToken
         {
@@ -462,7 +477,7 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
 
     // ── Helpers ─────────────────────────────────────────────────────
 
-    private async Task<HttpResponseMessage> SendAuthedAsync(HttpMethod method, string relative, CancellationToken ct, object? body = null)
+    private async Task<HttpResponseMessage> SendAuthedAsync(HttpMethod method, string relative, CancellationToken ct, object? body = null, JsonSerializerOptions? serializerOptions = null)
     {
         EnsureAuthenticated();
 
@@ -472,7 +487,7 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
             attempt++;
             using var req = new HttpRequestMessage(method, ApiUrl(relative));
             AddAuth(req);
-            if (body is not null) req.Content = JsonContent.Create(body, body.GetType(), options: Json);
+            if (body is not null) req.Content = JsonContent.Create(body, body.GetType(), options: serializerOptions ?? Json);
             var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
 
             // Auto-refresh on 401 (only one retry — avoid infinite loop).

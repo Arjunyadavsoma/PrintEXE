@@ -102,6 +102,19 @@ public sealed class LocalStorageLayout
             "PrintEXE");
         ContractDeviceTokenPath = Path.Combine(ContractDeviceTokenDir, "device-token.dat");
 
+        // v0.8.0 (Phase 0.3 fix — dual-format collision): the RAW device
+        // token (DPAPI(utf8 token bytes), written by token rotation and read
+        // by restore) gets its OWN file, separate from the JSON credential
+        // BUNDLE (DPAPI(JSON(StoredCredentials)), written by
+        // DeviceTokenStore). At HEAD both writers targeted
+        // device-token.dat under default config: after a rotation the bundle
+        // reader would mis-parse the raw bytes as JSON (null credentials),
+        // and after a login the raw reader would send JSON text as the token
+        // (guaranteed 401 → DeviceRejected). Format-separated files remove
+        // the collision by construction; readers remain format-aware for the
+        // legacy shared file (see HttpPrintShopBackend.TryReadPersistedToken).
+        RawDeviceTokenPath = Path.Combine(ContractDeviceTokenDir, "device-token.raw.dat");
+
         // Historical v0.5 path — kept as the first migration source.
         DeviceTokenPath = Path.Combine(SecurityDir, "device.dat");
         QueueKeyPath = Path.Combine(SecurityDir, "queue.key");
@@ -140,6 +153,14 @@ public sealed class LocalStorageLayout
 
     /// <summary>The v1 contract device-token path: <c>%AppData%\PrintEXE\device-token.dat</c>.</summary>
     public string ContractDeviceTokenPath { get; }
+
+    /// <summary>
+    /// The RAW device-token file: <c>%AppData%\PrintEXE\device-token.raw.dat</c>.
+    /// Written by token rotation / restore (DPAPI(utf8 token)); read by
+    /// device restore. Separate from the JSON bundle at
+    /// <see cref="DeviceTokenPath"/> — see the Phase 0.3 note in the ctor.
+    /// </summary>
+    public string RawDeviceTokenPath { get; }
 
     /// <summary>
     /// Create all directories if they don't exist. Called on app startup.
