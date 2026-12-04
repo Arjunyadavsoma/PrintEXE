@@ -23,6 +23,19 @@ public static class InfrastructureModule
 {
     public static IServiceCollection AddPrintShopCompanionInfrastructure(this IServiceCollection services)
     {
+        // 2026-12-04 crash fix: the SINGLE authoritative, thread-safe
+        // authentication-state store. HttpShopBackend and HttpPrintShopBackend
+        // are TRANSIENT typed HTTP clients (transport lifetime); their session
+        // and device credential now live HERE so every DI resolution —
+        // LinkingService, JobProcessor, SyncEngine, command poller, heartbeat,
+        // the UI — observes the same state at the same moment. Before this,
+        // each instance held its own `_session`/`_token` and the LinkingService
+        // factory (`sp.GetService<IShopBackend>()`) resolved a FRESH instance
+        // whose EnsureAuthenticated() threw "Not signed in" (the 2026-12-04
+        // crash: DeviceLinkViewModel → LinkingService → RegisterDeviceForLink
+        // → SendAuthedAsync → EnsureAuthenticated).
+        services.AddSingleton<PrintShopCompanion.Core.Services.AuthSessionState>();
+
         // v1 contract Appendix C: bind the PrintShop:* section. Where PrintShop
         // fields are set, they override the historical Backend:* section.
         // Both sections stay bound; PrintShop wins where present.

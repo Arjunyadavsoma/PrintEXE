@@ -7,6 +7,7 @@ using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure.Backend;
 using PrintShopCompanion.Infrastructure.Storage;
+using PrintShopCompanion.Core.Services;
 using Xunit;
 
 /// <summary>
@@ -21,6 +22,10 @@ using Xunit;
 /// </summary>
 public class PrinterSyncContractTests : IDisposable
 {
+    /// <summary>Per-test shared auth state (2026-12-04 fix): all backend
+    /// instances constructed in this test share one state, mirroring DI.</summary>
+    private readonly AuthSessionState _authState = new();
+
     private readonly string _root;
     private readonly FakePrintelyxBackend _backend = new();
     private readonly HttpPrintShopBackend _client;
@@ -38,6 +43,7 @@ public class PrinterSyncContractTests : IDisposable
             new HttpClient { BaseAddress = new Uri(_backend.BaseUrl) },
             new StubMonitor(new BackendOptions { BaseUrl = _backend.BaseUrl }),
             NullLogger<HttpPrintShopBackend>.Instance,
+            _authState,
             layout);
     }
 

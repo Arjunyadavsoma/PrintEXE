@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Infrastructure.Backend;
+using PrintShopCompanion.Core.Services;
 using Xunit;
 
 /// <summary>
@@ -18,6 +19,10 @@ using Xunit;
 /// </summary>
 public class PairingSecretSanitizerTests
 {
+    /// <summary>Per-test shared auth state (2026-12-04 fix): all backend
+    /// instances constructed in this test share one state, mirroring DI.</summary>
+    private readonly AuthSessionState _authState = new();
+
     private const string ValidTicket = "ecb718f7989a16e6ed4294f310961f6376578fe44bc94098385e71b72a1530d3";
     private const string ValidToken = "11111111-2222-3333-4444-555555555555-66666666-7777-8888-9999-aaaaaaaaaaaa";
 
@@ -107,7 +112,7 @@ public class PairingSecretSanitizerTests
                 }),
             legacyRootOverride: Path.Combine(root, "legacy"),
             rootOverride: root);
-        return (new HttpPrintShopBackend(http, monitor, logger, layout), handler);
+        return (new HttpPrintShopBackend(http, monitor, logger, _authState, layout), handler);
     }
 
     private sealed class FakeBackendOptionsMonitor(

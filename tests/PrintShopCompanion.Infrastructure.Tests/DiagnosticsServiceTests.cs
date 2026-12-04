@@ -6,6 +6,7 @@ using PrintShopCompanion.Infrastructure.Backend;
 using PrintShopCompanion.Infrastructure.Diagnostics;
 using PrintShopCompanion.Infrastructure.Queue;
 using PrintShopCompanion.Infrastructure.Storage;
+using PrintShopCompanion.Core.Services;
 using Xunit;
 
 namespace PrintShopCompanion.Infrastructure.Tests;
@@ -69,6 +70,7 @@ public sealed class DiagnosticsServiceTests
             new HttpClient { BaseAddress = new Uri(baseUrl) },
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = baseUrl }),
             NullLogger<HttpPrintShopBackend>.Instance,
+            _authState,
             new LocalStorageLayout(
                 Options.Create(HermeticStorageOptions(root)),
                 legacyRootOverride: Path.Combine(root, "legacy"), // legacy path hermetic too — CredentialsStored checks it

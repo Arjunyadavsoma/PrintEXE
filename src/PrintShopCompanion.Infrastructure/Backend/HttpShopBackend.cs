@@ -10,6 +10,7 @@ using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
+using PrintShopCompanion.Core.Services;
 using PrintShopCompanion.Shared.Dto;
 
 /// <summary>
@@ -28,18 +29,29 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
     private readonly HttpClient _http;
     private readonly IOptionsMonitor<BackendOptions> _opts;
     private readonly ILogger<HttpShopBackend> _logger;
-    private ShopSession? _session;
-    private ShopInfo? _shop;
+    /// <summary>
+    /// SHARED authentication state (2026-12-04 crash fix). This typed client
+    /// is TRANSIENT — every DI resolution used to get its own `_session`
+    /// field, so the instance that performed login/restore held the session
+    /// while every other resolution threw "Not signed in"
+    /// (DeviceLinkViewModel → LinkingService → RegisterDeviceForLinkAsync
+    /// → SendAuthedAsync → EnsureAuthenticated). The session now lives in this
+    /// process-wide singleton: login, refresh, restore and revocation are
+    /// visible to EVERY instance (and every other consumer) immediately.
+    /// HTTP transport stays transient; only the STATE is shared.
+    /// </summary>
+    private readonly AuthSessionState _auth;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public HttpShopBackend(HttpClient http, IOptionsMonitor<BackendOptions> opts, ILogger<HttpShopBackend> logger)
+    public HttpShopBackend(HttpClient http, IOptionsMonitor<BackendOptions> opts, ILogger<HttpShopBackend> logger, AuthSessionState auth)
     {
         _http = http;
         _opts = opts;
         _logger = logger;
+        _auth = auth ?? throw new ArgumentNullException(nameof(auth));
     }
 
-    public bool IsAuthenticated => _session is not null && _session.AccessExpiresAt > DateTimeOffset.UtcNow;
+    public bool IsAuthenticated => _auth.IsAuthenticated;
 
     /// <summary>
     /// v0.7.20 (FIX: session persistence): fired whenever the session is
@@ -51,7 +63,11 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
     /// the refreshed session through this event, so the NEXT launch always has
     /// a live token pair.
     /// </summary>
-    public event Action<ShopSession>? SessionChanged;
+    public event Action<ShopSession>? SessionChanged
+    {
+        add => _auth.SessionChanged += value;
+        remove => _auth.SessionChanged -= value;
+    }
 
     /// <summary>
     /// v1.0.2 (production incident 2026-12-01): fired when the backend
@@ -63,20 +79,25 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
     /// misleading "authenticated but nothing syncs" state. Network failures
     /// and 5xx NEVER fire this — only a confirmed credential rejection does.
     /// </summary>
-    public event Action? SessionRevoked;
+    public event Action? SessionRevoked
+    {
+        add => _auth.SessionRevoked += value;
+        remove => _auth.SessionRevoked -= value;
+    }
 
     /// <summary>Single-flight refresh state: concurrent 401s must share ONE rotation.</summary>
     private readonly object _refreshFlightLock = new();
     private volatile Task<ShopSession>? _refreshFlight;
     private string? _refreshFlightToken;
-    public ShopkeeperUser? CurrentUser => _session?.User;
-    public ShopInfo? CurrentShop => _shop;
+    public ShopkeeperUser? CurrentUser => _auth.CurrentSession?.User;
+    public ShopInfo? CurrentShop => _auth.CurrentShop;
 
-    /// <summary>Restore a saved session. Called by the App at startup.</summary>
-    public void RestoreSession(ShopSession session) => _session = session;
+    /// <summary>Restore a saved session (startup). Writes the SHARED state — every
+    /// transient instance (and every other consumer) sees it immediately.</summary>
+    public void RestoreSession(ShopSession session) => _auth.SetSession(session);
 
     /// <summary>Restore the cached shop profile (after RestoreSession succeeds).</summary>
-    public void RestoreShop(ShopInfo shop) => _shop = shop;
+    public void RestoreShop(ShopInfo shop) => _auth.SetShop(shop);
 
     // ── Authentication ──────────────────────────────────────────────
 
@@ -86,7 +107,7 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
         var resp = await _http.PostAsJsonAsync(url, new { email, password }, ct);
         var session = await ReadEnvelopeAsync<LoginResponseDto>(resp, ct);
         var now = DateTimeOffset.UtcNow;
-        _session = new ShopSession
+        var newSession = new ShopSession
         {
             AccessToken   = session.AccessToken,
             RefreshToken  = session.RefreshToken,
@@ -102,7 +123,8 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
             IssuedAt = now
         };
         _logger.LogInformation("Shopkeeper {Email} signed in (shop={ShopId})", email, session.User.ShopId);
-        return _session;
+        _auth.SetSession(newSession);
+        return newSession;
     }
 
     public async Task<ShopSession> RefreshAsync(string refreshToken, CancellationToken ct = default)
@@ -156,33 +178,34 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
             // Clear the session and tell the App — never loop retrying a
             // known-invalid token, never keep a misleading authenticated
             // state. Network failures and 5xx never reach this branch.
-            _session = null;
+            _auth.RevokeSession();  // clears shared state; raises SessionChanged(null)+SessionRevoked once
             _logger.LogWarning(
                 "Refresh token rejected by the backend (401) — session revoked; sign-in required");
-            try { SessionRevoked?.Invoke(); }
-            catch (Exception ex) { _logger.LogWarning(ex, "SessionRevoked subscriber failed"); }
             throw new PrintShopApiException(HttpStatusCode.Unauthorized, "UNAUTHORIZED",
                 "Refresh token is invalid, expired, or already used. Sign in again.");
         }
 
         var dto = await ReadEnvelopeAsync<RefreshResponseDto>(resp, ct);
         var now = DateTimeOffset.UtcNow;
-        _session = _session is null
-            ? throw new InvalidOperationException("Cannot refresh — no existing session")
-            : _session with
-            {
-                AccessToken   = dto.AccessToken,
-                RefreshToken  = dto.RefreshToken,
-                AccessExpiresAt = now.AddSeconds(900),  // backend doesn't return expiresIn on refresh; assume 15 min
-                IssuedAt = now
-            };
+        // Read the SHARED session — under the transient-client fix another
+        // instance may have logged in / restored while this one was idle.
+        var existing = _auth.CurrentSession
+            ?? throw new InvalidOperationException("Cannot refresh — no existing session");
+        var rotated = existing with
+        {
+            AccessToken   = dto.AccessToken,
+            RefreshToken  = dto.RefreshToken,
+            AccessExpiresAt = now.AddSeconds(900),  // backend doesn't return expiresIn on refresh; assume 15 min
+            IssuedAt = now
+        };
         // v0.7.20: surface the rotated (single-use) refresh token so the App
         // persists it — otherwise the next launch retries an already-used
         // token and the session dies. With single-flight there is exactly ONE
         // rotation per token; every waiter receives this same session.
-        try { SessionChanged?.Invoke(_session); }
-        catch (Exception ex) { _logger.LogWarning(ex, "SessionChanged subscriber failed (session still valid in memory)"); }
-        return _session;
+        // SetSession publishes SessionChanged to EVERY consumer (all
+        // transient instances + App subscribers) exactly once.
+        _auth.SetSession(rotated);
+        return rotated;
     }
 
     public async Task<ShopkeeperUser> GetCurrentUserAsync(CancellationToken ct = default)
@@ -201,16 +224,18 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
     {
         var resp = await SendAuthedAsync(HttpMethod.Get, "shops/me", ct);
         var dto = await ReadEnvelopeAsync<ShopDto>(resp, ct);
-        _shop = MapShop(dto);
-        return _shop;
+        var shop = MapShop(dto);
+        _auth.SetShop(shop);
+        return shop;
     }
 
     public async Task<ShopInfo> UpdateShopAsync(IDictionary<string, object?> patch, CancellationToken ct = default)
     {
         var resp = await SendAuthedAsync(HttpMethod.Patch, "shops/me", ct, patch);
         var dto = await ReadEnvelopeAsync<ShopDto>(resp, ct);
-        _shop = MapShop(dto);
-        return _shop;
+        var shop = MapShop(dto);
+        _auth.SetShop(shop);
+        return shop;
     }
 
     // ── Orders ──────────────────────────────────────────────────────
@@ -430,8 +455,8 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
 
     public Task SignOutAsync(CancellationToken ct = default)
     {
-        _session = null;
-        _shop = null;
+        _auth.ClearSession();
+        _auth.ClearShop();
         return Task.CompletedTask;
     }
 
@@ -451,7 +476,7 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
             var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
 
             // Auto-refresh on 401 (only one retry — avoid infinite loop).
-            if (resp.StatusCode == HttpStatusCode.Unauthorized && attempt == 1 && _session is { RefreshToken: { } refresh })
+            if (resp.StatusCode == HttpStatusCode.Unauthorized && attempt == 1 && _auth.CurrentSession is { RefreshToken: { } refresh })
             {
                 _logger.LogInformation("Access token expired; refreshing");
                 try { await RefreshAsync(refresh, ct); }
@@ -469,13 +494,19 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
 
     private void EnsureAuthenticated()
     {
-        if (_session is null) throw new InvalidOperationException("Not signed in");
+        // 2026-12-04 crash fix: the session is read from the SHARED
+        // AuthSessionState — a transient instance resolved by LinkingService,
+        // JobProcessor or any other consumer now sees the session the
+        // login/restore instance established, instead of throwing
+        // "Not signed in".
+        if (_auth.CurrentSession is null) throw new InvalidOperationException("Not signed in");
     }
 
     private void AddAuth(HttpRequestMessage req)
     {
-        if (_session is null) return;
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _session.AccessToken);
+        var session = _auth.CurrentSession;
+        if (session is null) return;
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
         req.Headers.UserAgent.Add(new ProductInfoHeaderValue("PrintShopCompanion", "0.2.0"));
     }
 

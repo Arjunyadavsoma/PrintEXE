@@ -8,6 +8,7 @@ using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure.Backend;
 using PrintShopCompanion.Infrastructure.Storage;
 using PrintShopCompanion.Shared.Dto;
+using PrintShopCompanion.Core.Services;
 using Xunit;
 
 /// <summary>
@@ -19,6 +20,10 @@ using Xunit;
 /// </summary>
 public class PairingTicketValidationTests
 {
+    /// <summary>Per-test shared auth state (2026-12-04 fix): all backend
+    /// instances constructed in this test share one state, mirroring DI.</summary>
+    private readonly AuthSessionState _authState = new();
+
     private static HttpPrintShopBackend MakeBackend(HttpMessageHandler? handler = null)
     {
         // Default handler: a stub that returns 401 UNAUTHORIZED so tests that
@@ -35,7 +40,7 @@ public class PairingTicketValidationTests
         // IOptionsMonitor shim that returns our opts.Value.
         var monitor = new FakeOptionsMonitor(opts.Value);
         var logger = new Microsoft.Extensions.Logging.Abstractions.NullLogger<HttpPrintShopBackend>();
-        return new HttpPrintShopBackend(http, monitor, logger, layout: null);
+        return new HttpPrintShopBackend(http, monitor, logger, _authState, layout: null);
     }
 
     /// <summary>Deterministic 401 UNAUTHORIZED stub for tests that pass local validation.</summary>

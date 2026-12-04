@@ -9,6 +9,7 @@ using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure.Backend;
 using PrintShopCompanion.Infrastructure.Storage;
+using PrintShopCompanion.Core.Services;
 using Xunit;
 
 /// <summary>
@@ -42,11 +43,13 @@ public sealed class LinkingServiceTests : IDisposable
         _shop = new HttpShopBackend(
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = _server.BaseUrl }),
-            NullLogger<HttpShopBackend>.Instance);
+            NullLogger<HttpShopBackend>.Instance,
+            _authState);
         _print = new HttpPrintShopBackend(
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = _server.BaseUrl }),
             NullLogger<HttpPrintShopBackend>.Instance,
+            _authState,
             layout: HermeticLayout(),
             printerOpts: null);
 
@@ -234,7 +237,8 @@ public sealed class LinkingServiceTests : IDisposable
         using var deadShop = new HttpShopBackend(
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = deadUrl }),
-            NullLogger<HttpShopBackend>.Instance);
+            NullLogger<HttpShopBackend>.Instance,
+            _authState);
         // Authenticated in memory (no HTTP) so the register call genuinely
         // attempts the wire and fails on transport, not on "not signed in".
         deadShop.RestoreSession((await _bundle.LoadAsync())!.Session!);
@@ -312,7 +316,8 @@ public sealed class LinkingServiceTests : IDisposable
         using var deadShop = new HttpShopBackend(
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = "http://127.0.0.1:9" }),
-            NullLogger<HttpShopBackend>.Instance);
+            NullLogger<HttpShopBackend>.Instance,
+            _authState);
         deadShop.RestoreSession((await _bundle.LoadAsync())!.Session!);
         var deadLinking = new LinkingService(_bundle, () => deadShop, () => _print);
 

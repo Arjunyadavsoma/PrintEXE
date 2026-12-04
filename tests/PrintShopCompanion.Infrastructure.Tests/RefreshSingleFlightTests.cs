@@ -34,6 +34,10 @@ using Xunit;
 /// </summary>
 public class RefreshSingleFlightTests
 {
+    /// <summary>Per-test shared auth state (2026-12-04 fix): all backend
+    /// instances constructed in this test share one state, mirroring DI.</summary>
+    private readonly AuthSessionState _authState = new();
+
     private sealed class FakeOptionsMonitor : IOptionsMonitor<BackendOptions>
     {
         public FakeOptionsMonitor(BackendOptions value) => CurrentValue = value;
@@ -65,7 +69,10 @@ public class RefreshSingleFlightTests
     private static HttpShopBackend MakeBackend(ScriptedHandler handler) =>
         new(new HttpClient(handler),
             new FakeOptionsMonitor(new BackendOptions { BaseUrl = "https://printelyx.invalid" }),
-            NullLogger<HttpShopBackend>.Instance);
+            NullLogger<HttpShopBackend>.Instance,
+            // 2026-12-04 fix: shared state is a ctor dependency now. A fresh
+            // per-backend state preserves this suite's per-test isolation.
+            new AuthSessionState());
 
     private static ShopSession LiveSession(string refresh = "r1") => new()
     {

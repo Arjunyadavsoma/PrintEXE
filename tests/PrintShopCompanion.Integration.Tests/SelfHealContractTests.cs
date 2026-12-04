@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure.Backend;
 using PrintShopCompanion.Infrastructure.Storage;
+using PrintShopCompanion.Core.Services;
 using Xunit;
 
 /// <summary>
@@ -53,6 +54,7 @@ public sealed class SelfHealContractTests : IDisposable
             new HttpClient { BaseAddress = new Uri(url) },
             new StubMonitor(new BackendOptions { BaseUrl = url }),
             NullLogger<HttpPrintShopBackend>.Instance,
+            _authState,
             layout);
     }
 
@@ -61,7 +63,8 @@ public sealed class SelfHealContractTests : IDisposable
         return new HttpShopBackend(
             new HttpClient { BaseAddress = new Uri(baseUrl) },
             new StubMonitor(new BackendOptions { BaseUrl = baseUrl }),
-            NullLogger<HttpShopBackend>.Instance);
+            NullLogger<HttpShopBackend>.Instance,
+            _authState);
     }
 
     private sealed class StubMonitor : IOptionsMonitor<BackendOptions>
@@ -164,6 +167,7 @@ public sealed class SelfHealContractTests : IDisposable
             new HttpClient { BaseAddress = new Uri(_backend.BaseUrl) },
             new StubMonitor(new BackendOptions { BaseUrl = _backend.BaseUrl }),
             NullLogger<HttpPrintShopBackend>.Instance,
+            _authState,
             layout);
 
         var restored = await client.RestoreAsync();

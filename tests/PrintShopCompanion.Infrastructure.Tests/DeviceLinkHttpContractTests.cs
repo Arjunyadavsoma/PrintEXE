@@ -8,6 +8,7 @@ using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure.Backend;
 using PrintShopCompanion.Infrastructure.Storage;
+using PrintShopCompanion.Core.Services;
 using Xunit;
 
 /// <summary>
@@ -34,11 +35,13 @@ public sealed class DeviceLinkHttpContractTests : IDisposable
         _shop = new HttpShopBackend(
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = _server.BaseUrl }),
-            NullLogger<HttpShopBackend>.Instance);
+            NullLogger<HttpShopBackend>.Instance,
+            _authState);
         _print = new HttpPrintShopBackend(
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = _server.BaseUrl }),
             NullLogger<HttpPrintShopBackend>.Instance,
+            _authState,
             layout: new LocalStorageLayout(
                 Options.Create(new StorageOptions
                 {
@@ -155,7 +158,8 @@ public sealed class DeviceLinkHttpContractTests : IDisposable
         using var dead = new HttpShopBackend(
             new HttpClient(),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = "http://127.0.0.1:9" }),
-            NullLogger<HttpShopBackend>.Instance);
+            NullLogger<HttpShopBackend>.Instance,
+            _authState);
         dead.RestoreSession(session);
 
         // Connection refused → false (retryable), NOT a revocation claim.

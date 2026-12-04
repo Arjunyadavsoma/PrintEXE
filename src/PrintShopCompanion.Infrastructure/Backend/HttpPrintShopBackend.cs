@@ -11,6 +11,7 @@ using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
+using PrintShopCompanion.Core.Services;
 using PrintShopCompanion.Infrastructure.Storage;
 using PrintShopCompanion.Shared.Constants;
 using PrintShopCompanion.Shared.Dto;
@@ -33,7 +34,17 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     private readonly IOptionsMonitor<PrinterOptions>? _printerOpts;
     private readonly ILogger<HttpPrintShopBackend> _logger;
     private readonly LocalStorageLayout? _layout;
-    private DeviceToken? _token;
+    /// <summary>
+    /// SHARED authentication state (2026-12-04 fix — same remediation as
+    /// HttpShopBackend). This typed client is TRANSIENT; the device token
+    /// used to live in a per-instance field, so only the instance that
+    /// paired/rotated held the credential while fresh resolutions re-read
+    /// disk (TryRestoreTokenFromDiskSync band-aid) or saw nothing. The
+    /// credential now lives in the process-wide AuthSessionState: pair,
+    /// rotate, unlink and lazy-restore are visible to every instance and
+    /// every consumer (JobProcessor, SyncEngine, command poller, UI).
+    /// </summary>
+    private readonly AuthSessionState _auth;
     private DeviceRegistration? _device;
     private ShopInfo? _shop;
     /// <summary>v0.7.2 sync: agent id assigned by the SERVER (pair/heartbeat/pending responses) — see <see cref="IPrintShopBackend.ServerAgentId"/>.</summary>
@@ -57,6 +68,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         HttpClient http,
         IOptionsMonitor<BackendOptions> opts,
         ILogger<HttpPrintShopBackend> logger,
+        AuthSessionState auth,
         LocalStorageLayout? layout = null,
         IOptionsMonitor<PrinterOptions>? printerOpts = null)
     {
@@ -65,9 +77,10 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         _printerOpts = printerOpts;
         _logger = logger;
         _layout = layout;
+        _auth = auth ?? throw new ArgumentNullException(nameof(auth));
     }
 
-    public bool IsAuthenticated => _token is not null;
+    public bool IsAuthenticated => _auth.HasDeviceToken;
     public ShopInfo? CurrentShop => _shop;
     public DeviceRegistration? CurrentDevice => _device;
 
@@ -126,13 +139,14 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             : throw new InvalidOperationException("Backend BaseUrl is not configured");
 
         // Temporarily set the token and call heartbeat to validate it.
-        _token = new DeviceToken
+        // (Shared state: every consumer observes the candidate immediately.)
+        _auth.SetDeviceToken(new DeviceToken
         {
             ShopId = "",  // will be filled in by heartbeat response (via shop resolution)
             AgentId = "",  // not known until heartbeat
             Token = deviceToken,
             IssuedAt = DateTimeOffset.UtcNow
-        };
+        });
         // v1.0.2 fix: keep a REAL shop context when the caller already knows
         // it (PairWithTicketAsync resolves the shop from the pair response
         // BEFORE calling in) — previously this placeholder clobbered it, so a
@@ -156,7 +170,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         }
         catch (Exception ex)
         {
-            _token = null;
+            _auth.ClearDeviceToken();
             _shop = null;
             throw new InvalidOperationException(
                 "Device token validation failed. The token may be invalid, expired, or revoked. " +
@@ -948,7 +962,7 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             _logger.LogInformation("Device token deleted from {Path}", credPath);
         }
         catch (Exception ex) { _logger.LogWarning(ex, "Failed to delete device token file"); }
-        _token = null; _device = null; _shop = null;
+        _auth.ClearDeviceToken(); _device = null; _shop = null;
     }
 
     /// <summary>
@@ -989,14 +1003,14 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         //    Only after the write verifies do we switch the in-memory token.
         await PersistDeviceTokenAsync(dto.DeviceToken, ct);
 
-        var oldToken = _token;
-        _token = new DeviceToken
+        var oldToken = _auth.CurrentDeviceToken;
+        _auth.SetDeviceToken(new DeviceToken
         {
             ShopId = oldToken?.ShopId ?? "",
             AgentId = dto.AgentId ?? oldToken?.AgentId ?? "",
             Token = dto.DeviceToken,
             IssuedAt = DateTimeOffset.UtcNow,
-        };
+        });
 
         _logger.LogInformation(
             "Device token rotated (agentId={AgentId}, old token accepted until {OverlapExpiresAt})",
@@ -1208,26 +1222,31 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
 
     private void EnsureAuthenticated()
     {
-        if (_token is null) TryRestoreTokenFromDiskSync();
-        if (_token is null)
+        if (!_auth.HasDeviceToken) TryRestoreTokenFromDiskSync();
+        if (!_auth.HasDeviceToken)
             throw new InvalidOperationException("Not paired with a shop — paste the device token from the web dashboard first");
     }
 
     /// <summary>
-    /// Phase 1 (Defect C fix): lazy, synchronous DPAPI restore when this
-    /// instance has never been authenticated. The typed client is registered
-    /// TRANSIENT, so every DI resolution used to yield a fresh instance with
-    /// <c>_token == null</c> — EnsureAuthenticated threw even though the
-    /// device WAS paired (heartbeat timer, rotation policy, revocation all
-    /// resolved their own instance and silently failed). This loads the
-    /// DPAPI-protected credential from disk WITHOUT network validation (the
-    /// first real call validates it); once, per instance.
+    /// Phase 1 (Defect C fix), hardened 2026-12-04: lazy, synchronous DPAPI
+    /// restore when the SHARED AuthSessionState has no credential yet. The
+    /// typed client is registered TRANSIENT, so before the shared-state fix
+    /// every DI resolution yielded a fresh instance with no token —
+    /// EnsureAuthenticated threw even though the device WAS paired (heartbeat
+    /// timer, rotation policy, revocation all resolved their own instance
+    /// and silently failed). Loads the DPAPI-protected credential from disk
+    /// WITHOUT network validation (the first real call validates it); once
+    /// per instance, and the result is published to every consumer via the
+    /// shared state.
     /// </summary>
     private bool _restoreAttempted;
     private void TryRestoreTokenFromDiskSync()
     {
         if (_restoreAttempted) return;
         _restoreAttempted = true;
+        // If the SHARED state already holds a credential (another transient
+        // instance paired/rotated/restored), there is nothing to restore.
+        if (_auth.HasDeviceToken) return;
         try
         {
             var credPath = ResolveDeviceTokenPath();
@@ -1237,13 +1256,18 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
                 encrypted, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
             string deviceToken = System.Text.Encoding.UTF8.GetString(plaintext);
             if (string.IsNullOrWhiteSpace(deviceToken)) return;
-            _token = new DeviceToken
+            // 2026-12-04 fix: the restored credential goes into the SHARED
+            // AuthSessionState — previously it only fixed THIS instance and
+            // every other fresh resolution had to re-restore (and instances
+            // created between a rotation and their own restore would use a
+            // STALE token). One restore, every consumer sees it.
+            _auth.SetDeviceToken(new DeviceToken
             {
                 ShopId = "",
                 AgentId = "",
                 Token = deviceToken,
                 IssuedAt = File.GetLastWriteTimeUtc(credPath),
-            };
+            });
             // Phase 5 fix: the restore must also seed _shop, exactly like the
             // paste-token flow does before its validation heartbeat. Without
             // it, ApiUrl() dereferences a null _shop (NullReferenceException)
@@ -1385,8 +1409,9 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     /// </summary>
     private void AddAuth(HttpRequestMessage req)
     {
-        if (_token is null) return;
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token.Token);
+        var token = _auth.CurrentDeviceToken;
+        if (token is null) return;
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
         req.Headers.UserAgent.Add(new ProductInfoHeaderValue("PrintShopCompanion", ThisApp.Version));
         if (!string.IsNullOrEmpty(CompanionProtocol.AppVersionHeader))
         {
