@@ -8,6 +8,7 @@ using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Infrastructure.Backend;
 using PrintShopCompanion.Infrastructure.Queue;
 using PrintShopCompanion.Infrastructure.Storage;
+using PrintShopCompanion.Core.Services;
 using Xunit;
 
 namespace PrintShopCompanion.Infrastructure.Tests;
@@ -55,6 +56,7 @@ public sealed class WindowsRuntimeSecurityTests
         new(http,
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = "http://unit.test" }),
             NullLogger<HttpPrintShopBackend>.Instance,
+            new AuthSessionState(),  // 2026-12-04 fix: shared state ctor param (isolated per backend here)
             layout,
             new StubOptionsMonitor<PrinterOptions>(printer ?? new PrinterOptions()));
 

@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
+using PrintShopCompanion.Core.Services;
 using PrintShopCompanion.Infrastructure.Backend;
 using PrintShopCompanion.Shared.Dto;
 using Xunit;
@@ -284,7 +285,10 @@ public class SyncChainRecoveryTests
     private static HttpShopBackend MakeShopBackend(StubHandler handler) =>
         new(new HttpClient(handler),
             new FakeOptionsMonitor(new BackendOptions { BaseUrl = "https://printelyx.invalid" }),
-            NullLogger<HttpShopBackend>.Instance);
+            NullLogger<HttpShopBackend>.Instance,
+            // 2026-12-04 fix: shared state is a ctor dependency; a fresh
+            // per-backend state preserves this suite's per-test isolation.
+            new AuthSessionState());
 
     private static ShopSession ExpiredSession() => new()
     {

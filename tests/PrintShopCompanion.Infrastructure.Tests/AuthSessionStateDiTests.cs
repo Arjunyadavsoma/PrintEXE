@@ -177,6 +177,7 @@ public class AuthSessionStateDiTests
     {
         var (provider, handler) = BuildProvider();
         using var _ = provider;
+        var state = provider.GetRequiredService<AuthSessionState>();
         var refreshCount = 0;
         handler.Respond = r =>
         {
@@ -198,7 +199,7 @@ public class AuthSessionStateDiTests
         refreshCount.Should().Be(1);
 
         // Instance B (resolved before the rotation) sees the NEW session.
-        instanceB.CurrentSession!.AccessToken.Should().Be("access-ROTATED");
+        state.CurrentSession!.AccessToken.Should().Be("access-ROTATED");
         instanceB.IsAuthenticated.Should().BeTrue();
         // And its authed requests carry the rotated token.
         await instanceB.GetCurrentUserAsync();
@@ -277,8 +278,8 @@ public class AuthSessionStateDiTests
         var changes = 0;
         state.DeviceTokenChanged += _ => changes++;
 
-        state.SetDeviceToken(new DeviceToken { Token = "t1", IssuedAt = DateTimeOffset.UtcNow });
-        state.SetDeviceToken(new DeviceToken { Token = "t2", IssuedAt = DateTimeOffset.UtcNow });
+        state.SetDeviceToken(new DeviceToken { ShopId = "s", AgentId = "a", Token = "t1", IssuedAt = DateTimeOffset.UtcNow });
+        state.SetDeviceToken(new DeviceToken { ShopId = "s", AgentId = "a", Token = "t2", IssuedAt = DateTimeOffset.UtcNow });
         state.ClearDeviceToken();
 
         changes.Should().Be(3, "each transition raises exactly one notification");
@@ -291,7 +292,7 @@ public class AuthSessionStateDiTests
         using var provider = BuildProvider().Provider;
         var state = provider.GetRequiredService<AuthSessionState>();
         state.SetSession(Session("a", "r"));
-        state.SetDeviceToken(new DeviceToken { Token = "device-tok", IssuedAt = DateTimeOffset.UtcNow });
+        state.SetDeviceToken(new DeviceToken { ShopId = "s", AgentId = "a", Token = "device-tok", IssuedAt = DateTimeOffset.UtcNow });
 
         state.ClearSession();
 
