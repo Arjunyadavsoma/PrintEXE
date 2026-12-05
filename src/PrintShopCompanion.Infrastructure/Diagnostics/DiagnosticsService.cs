@@ -232,10 +232,16 @@ public sealed class DiagnosticsService
     private async Task CollectCloudAsync(DiagnosticsSnapshot snap, CancellationToken ct)
     {
         // Credential PRESENCE (local fact, not a validity claim): the DPAPI
-        // device token file (either path) or an in-memory token.
+        // device token file (any of the three locations) or an in-memory
+        // token. v0.8.1: the RAW-format file (device-token.raw.dat — written
+        // by paste-pair/rotation since the v0.8.0 format separation) counts
+        // too: a paste-paired device has NO JSON bundle on disk, only the
+        // raw file, and reporting it as "no credential stored" would replay
+        // the v1.0.2 incident's unpaired misdiagnosis for raw-only installs.
         snap.CredentialsStored =
             _backend.IsAuthenticated
             || File.Exists(_layout.DeviceTokenPath)
+            || File.Exists(_layout.RawDeviceTokenPath)
             || (_layout.LegacyDeviceTokenPath is { } lp && File.Exists(lp));
         snap.CloudCheckUtc = DateTimeOffset.UtcNow;
 

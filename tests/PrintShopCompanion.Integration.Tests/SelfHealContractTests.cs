@@ -181,6 +181,51 @@ public sealed class SelfHealContractTests : IDisposable
             "confirmed 401 → the App's startup self-heal is allowed to re-pair");
     }
 
+    // v0.8.1: the CURRENT raw format (device-token.raw.dat — what
+    // PersistDeviceTokenAsync/rotation actually writes) must classify the
+    // same way as the legacy shared file: a confirmed 401 sets the rejection
+    // flag so the startup self-heal may re-pair. Also pins the v0.8.1
+    // derivation rule: the raw path derives from the pinned
+    // DeviceTokenPath, staying inside the per-test temp root.
+    [SkippableFact]
+    public async Task RestoreAsync_with_rejected_raw_format_token_sets_rejection_flag()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
+
+        var root = Path.Combine(_root, "win-only-raw");
+        var layout = new LocalStorageLayout(
+            Options.Create(new StorageOptions
+            {
+                DeviceTokenPath = Path.Combine(root, "Security", "device-token.dat")
+            }),
+            rootOverride: root);
+        Assert.Equal(
+            Path.Combine(root, "Security", "device-token.dat.raw.dat"),
+            layout.RawDeviceTokenPath);
+        Assert.StartsWith(
+            Path.GetFullPath(root) + Path.DirectorySeparatorChar,
+            Path.GetFullPath(layout.RawDeviceTokenPath),
+            StringComparison.OrdinalIgnoreCase);
+        Directory.CreateDirectory(Path.GetDirectoryName(layout.RawDeviceTokenPath)!);
+        var garbageToken = System.Text.Encoding.UTF8.GetBytes("another-revoked-device-token");
+        await File.WriteAllBytesAsync(layout.RawDeviceTokenPath,
+            System.Security.Cryptography.ProtectedData.Protect(garbageToken, null,
+                System.Security.Cryptography.DataProtectionScope.CurrentUser));
+
+        using var client = new HttpPrintShopBackend(
+            new HttpClient { BaseAddress = new Uri(_backend.BaseUrl) },
+            new StubMonitor(new BackendOptions { BaseUrl = _backend.BaseUrl }),
+            NullLogger<HttpPrintShopBackend>.Instance,
+            _authState,
+            layout);
+
+        var restored = await client.RestoreAsync();
+
+        Assert.False(restored, "a revoked raw-format token must not restore");
+        Assert.True(client.LastRestoreWasAuthRejection,
+            "confirmed 401 on the raw file → the App's startup self-heal is allowed to re-pair");
+    }
+
     // ── 5. The self-heal wire flow end-to-end ──────────────────────────
 
     [Fact]

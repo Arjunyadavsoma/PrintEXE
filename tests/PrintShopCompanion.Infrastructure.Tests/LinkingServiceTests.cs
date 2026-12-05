@@ -34,6 +34,7 @@ public sealed class LinkingServiceTests : IDisposable
     private readonly string _root;
     private readonly HttpShopBackend _shop;
     private readonly HttpPrintShopBackend _print;
+    private readonly LocalStorageLayout _layout;
     private readonly FakeCredentialStore _bundle;
     private readonly LinkingService _linking;
 
@@ -54,7 +55,7 @@ public sealed class LinkingServiceTests : IDisposable
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = _server.BaseUrl }),
             NullLogger<HttpPrintShopBackend>.Instance,
             _authState,
-            layout: HermeticLayout(),
+            layout: _layout = HermeticLayout(),
             printerOpts: null);
 
         _bundle = new FakeCredentialStore();
@@ -125,9 +126,17 @@ public sealed class LinkingServiceTests : IDisposable
         // unavailable and PersistDeviceTokenAsync deliberately skips the
         // write as non-fatal — the DPAPI round-trip itself is covered by
         // WindowsRuntimeSecurityTests on the Windows CI leg).
+        // v0.8.1: the credential lands at layout.RawDeviceTokenPath, DERIVED
+        // from the pinned DeviceTokenPath — inside the temp root, never the
+        // real %AppData% (the Windows CI run 47423211536 lesson).
         if (OperatingSystem.IsWindows())
         {
-            Assert.True(File.Exists(Path.Combine(_root, "Security", "device.dat")));
+            Assert.True(File.Exists(_layout.RawDeviceTokenPath),
+                "the DPAPI raw-token file must be written through the real persistence path");
+            Assert.StartsWith(
+                Path.GetFullPath(_root) + Path.DirectorySeparatorChar,
+                Path.GetFullPath(_layout.RawDeviceTokenPath),
+                StringComparison.OrdinalIgnoreCase);
         }
     }
 

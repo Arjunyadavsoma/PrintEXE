@@ -1079,7 +1079,18 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         // and the final atomic Move (overwrite: true) makes the last
         // writer win cleanly, which is the same outcome the single-process
         // app always had.
-        var tmpPath = $"{credPath}.{Environment.ProcessId}.tmp";
+        //
+        // v0.8.1: the staging name is now unique PER CALL, not just per
+        // process. Two same-process writers (concurrent pair/rotation — or
+        // the parallel persistence test) sharing one "{path}.{pid}.tmp"
+        // staged into each other's file: writer A's round-trip verification
+        // decrypted writer B's blob, failed the token comparison, and threw
+        // "DPAPI round-trip verification failed" even though every staged
+        // blob was individually valid. A per-call Guid keeps every writer's
+        // stage/verify/move sequence isolated; the loser's orphan is cleaned
+        // by its own failure path, and the final Move still makes exactly
+        // one writer's credential the durable file.
+        var tmpPath = $"{credPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
         var wroteTmp = false;
         for (var attempt = 0; attempt < 5 && !wroteTmp; attempt++)
         {
@@ -1112,17 +1123,40 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
             catch (Exception ex) { _logger.LogWarning(ex, "Could not back up the previous credential file (continuing)"); }
         }
 
-        try
+        // v0.8.1: the atomic move gets the SAME transient-lock retry as the
+        // staging write. Concurrent same-process writers (or an external
+        // reader like antivirus/backup briefly holding credPath) can make
+        // ReplaceFile fail with a sharing violation for a few ms — the old
+        // code failed the whole persist for that. Retry transient
+        // IOException/UnauthorizedAccessException with backoff; the final
+        // attempt still surfaces a real, permanent failure. The old
+        // credential is never touched until a Move succeeds, so a failed
+        // retry sequence leaves the previous credential intact (the caller
+        // keeps the old in-memory token — persist-before-transition).
+        var moved = false;
+        for (var attempt = 0; attempt < 5 && !moved; attempt++)
         {
-            File.Move(tmpPath, credPath, overwrite: true);
+            try
+            {
+                File.Move(tmpPath, credPath, overwrite: true);
+                moved = true;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                await Task.Delay(50, ct);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 4)
+            {
+                await Task.Delay(50, ct);
+            }
         }
-        catch
+        if (!moved)
         {
             // Restore path: the old credential file was NOT touched if Move
             // failed before replacing; clean the tmp and rethrow so the
             // caller keeps the old in-memory token.
             try { File.Delete(tmpPath); } catch { }
-            throw;
+            File.Move(tmpPath, credPath, overwrite: true); // final attempt surfaces the real error
         }
 
         try { if (File.Exists(bakPath)) File.Delete(bakPath); } catch { }
@@ -1472,26 +1506,30 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     private Uri ApiUrl(string relative) => new(_shop!.BaseUrl, $"{_shop.ApiBasePath.TrimStart('/')}/{relative.TrimStart('/')}");
 
     /// <summary>
-    /// Resolve the path to the DPAPI-encrypted device token file. Defaults
-    /// to <c>%AppData%\PrintShop\Companion\device.dat</c>. Override via
-    /// <c>Storage:DeviceTokenPath</c> in appsettings.json.
+    /// Resolve the path to the DPAPI-encrypted RAW device-token file (token
+    /// rotation + paste-pair persistence write here; restore reads it first).
+    /// The <see cref="LocalStorageLayout"/> OWNS the path — it honours
+    /// <c>Storage:RawDeviceTokenPath</c> and derives from
+    /// <c>Storage:DeviceTokenPath</c> (see LocalStorageLayout's constructor).
     /// </summary>
     private string ResolveDeviceTokenPath()
     {
-        // v0.8.0 (Phase 0.3 fix): the RAW token file is now SEPARATE from the
-        // JSON credential bundle — rotation writes here, and the bundle
-        // (session + token snapshot) that DeviceTokenStore owns is never
-        // clobbered by a raw write. When the layout is available use its
-        // dedicated raw path; fall back to the old %AppData% path for
-        // backward compat with tests that don't inject the layout.
-        if (_layout is not null)
-            return _layout.RawDeviceTokenPath;
-
-        var o = _opts.CurrentValue;
-        var path = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "PrintShop", "Companion", "device.dat");
-        return path;
+        // v0.8.1 (storage-path override fix): a backend constructed WITHOUT a
+        // layout must never touch disk. The previous fallback silently
+        // resolved to the REAL %AppData%\PrintShop\Companion\device.dat —
+        // "backward compat with tests that don't inject the layout" — which is
+        // exactly how Windows CI runs 319/320/47423211536 were polluted (a
+        // layout-less test persisted a token into the machine-global profile
+        // and every fail-closed test read the phantom credential back).
+        // Production DI always injects the LocalStorageLayout singleton
+        // (InfrastructureModule); fail fast instead of guessing a
+        // machine-global path.
+        if (_layout is null)
+            throw new InvalidOperationException(
+                "HttpPrintShopBackend requires a LocalStorageLayout to resolve device-token paths — "
+                + "refusing to guess a machine-global location. Production DI injects the layout singleton; "
+                + "tests must construct one with StorageOptions.DeviceTokenPath pinned to a temp root.");
+        return _layout.RawDeviceTokenPath;
     }
 
     /// <summary>

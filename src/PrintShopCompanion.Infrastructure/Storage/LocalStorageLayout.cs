@@ -113,7 +113,16 @@ public sealed class LocalStorageLayout
         // (guaranteed 401 → DeviceRejected). Format-separated files remove
         // the collision by construction; readers remain format-aware for the
         // legacy shared file (see HttpPrintShopBackend.TryReadPersistedToken).
-        RawDeviceTokenPath = Path.Combine(ContractDeviceTokenDir, "device-token.raw.dat");
+        //
+        // v0.8.1 (storage-path override fix — Windows CI run 47423211536):
+        // the raw path is RESOLVED BELOW, together with every other
+        // option-driven path — explicit Storage:RawDeviceTokenPath, else
+        // derived from an explicit Storage:DeviceTokenPath, else the v1
+        // contract default. The original hardcode pinned it to the REAL
+        // %AppData%\PrintEXE\device-token.raw.dat even when
+        // StorageOptions.DeviceTokenPath was overridden, so every hermetic
+        // test that persisted a token wrote the runner's REAL profile and
+        // every fail-closed/restore test read the phantom credential back.
 
         // Historical v0.5 path — kept as the first migration source.
         DeviceTokenPath = Path.Combine(SecurityDir, "device.dat");
@@ -146,6 +155,35 @@ public sealed class LocalStorageLayout
             QueueDbPath = o.QueueDbPath;
         if (!string.IsNullOrWhiteSpace(o.LogDir))
             LogsDir = o.LogDir;
+
+        // v0.8.1 (storage-path override fix — Windows CI run 47423211536):
+        // the RAW device-token path derives from the SAME storage
+        // configuration as the bundle, in priority order:
+        //   1. explicit Storage:RawDeviceTokenPath (verbatim, deterministic);
+        //   2. derived from an explicit Storage:DeviceTokenPath as
+        //      "<DeviceTokenPath>.raw.dat" — pinning the bundle pins the raw
+        //      credential too, so test isolation and portable installs
+        //      automatically cover BOTH credential files;
+        //   3. default: the v1 contract dir next to the bundle
+        //      (%AppData%\PrintEXE\device-token.raw.dat).
+        // The derivation deliberately does NOT consider rootOverride: the
+        // contract token family (bundle + raw) follows the contract paths /
+        // explicit token overrides only — exactly like the bundle above.
+        if (!string.IsNullOrWhiteSpace(o.RawDeviceTokenPath))
+            RawDeviceTokenPath = o.RawDeviceTokenPath;
+        else if (!string.IsNullOrWhiteSpace(o.DeviceTokenPath))
+            RawDeviceTokenPath = o.DeviceTokenPath + ".raw.dat";
+        else
+            RawDeviceTokenPath = Path.Combine(ContractDeviceTokenDir, "device-token.raw.dat");
+
+        // The two credential formats (DPAPI(JSON bundle) vs DPAPI(raw token))
+        // must NEVER share a file — that is the Phase 0.3 collision the split
+        // exists to fix. A configuration pointing both at one path would let
+        // the writers clobber each other again; fail fast at construction
+        // instead (startup or test setup), never mid-write.
+        if (string.Equals(RawDeviceTokenPath, DeviceTokenPath, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"Storage:RawDeviceTokenPath ('{RawDeviceTokenPath}') must differ from Storage:DeviceTokenPath ('{DeviceTokenPath}') — the raw device token and the JSON credential bundle are separate files by design (v0.8.0 format separation).");
     }
 
     /// <summary>The v1 contract device-token directory: <c>%AppData%\PrintEXE\</c>.</summary>
@@ -155,10 +193,14 @@ public sealed class LocalStorageLayout
     public string ContractDeviceTokenPath { get; }
 
     /// <summary>
-    /// The RAW device-token file: <c>%AppData%\PrintEXE\device-token.raw.dat</c>.
-    /// Written by token rotation / restore (DPAPI(utf8 token)); read by
-    /// device restore. Separate from the JSON bundle at
-    /// <see cref="DeviceTokenPath"/> — see the Phase 0.3 note in the ctor.
+    /// The RAW device-token file. Written by token rotation / paste-pair
+    /// persistence (DPAPI(utf8 token)); read by device restore. Resolution
+    /// order (v0.8.1): explicit <c>Storage:RawDeviceTokenPath</c> → derived
+    /// <c>&lt;DeviceTokenPath&gt;.raw.dat</c> when the bundle path is
+    /// overridden → default <c>%AppData%\PrintEXE\device-token.raw.dat</c>.
+    /// Separate from the JSON bundle at <see cref="DeviceTokenPath"/> — see
+    /// the Phase 0.3 note in the ctor. Guaranteed different from
+    /// <see cref="DeviceTokenPath"/> (the constructor enforces it).
     /// </summary>
     public string RawDeviceTokenPath { get; }
 

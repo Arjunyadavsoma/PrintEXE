@@ -146,6 +146,27 @@ public sealed class StorageOptions
     public string? DeviceTokenPath { get; set; }
 
     /// <summary>
+    /// Path to the RAW device-token file (DPAPI(utf8 token) — written by
+    /// token rotation and paste-pair persistence, read first by restore;
+    /// Phase 0.3 format separation from the JSON credential bundle that
+    /// <see cref="DeviceTokenPath"/> holds). Resolution order, enforced by
+    /// <c>LocalStorageLayout</c>:
+    /// <list type="number">
+    /// <item>this explicit override (verbatim, deterministic);</item>
+    /// <item>when unset AND <see cref="DeviceTokenPath"/> is overridden, the
+    /// raw path DERIVES as <c>&lt;DeviceTokenPath&gt;.raw.dat</c> so test
+    /// isolation and portable installs automatically cover BOTH credential
+    /// files;</item>
+    /// <item>otherwise the default
+    /// <c>%AppData%\PrintEXE\device-token.raw.dat</c>.</item>
+    /// </list>
+    /// Must differ from <see cref="DeviceTokenPath"/> — the layout's
+    /// constructor fails fast on a colliding configuration (the two formats
+    /// must never share a file).
+    /// </summary>
+    public string? RawDeviceTokenPath { get; set; }
+
+    /// <summary>
     /// Local PDF retention in minutes after a terminal printing state
     /// (completed/failed/cancelled). The FileRetentionManager deletes the
     /// local PDF when localDeleteAfter &lt; now. Default 60.

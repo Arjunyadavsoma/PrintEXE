@@ -112,7 +112,11 @@ public sealed class WindowsRuntimeSecurityTests
 
         var token = "a".Repeat(64);
         await backend.PersistDeviceTokenAsync(token, CancellationToken.None);
-        Assert.True(File.Exists(layout.DeviceTokenPath), "credential file must exist after persist");
+        // v0.8.1: PersistDeviceTokenAsync writes the RAW-format credential to
+        // layout.RawDeviceTokenPath (derived from the pinned DeviceTokenPath —
+        // inside this temp root, never the real %AppData%).
+        Assert.True(File.Exists(layout.RawDeviceTokenPath), "credential file must exist after persist");
+        AssertIsolated(layout, root);
 
         // A FRESH instance (what the transient typed client resolves) restores lazily.
         var handler2 = new StubHandler();
@@ -122,6 +126,20 @@ public sealed class WindowsRuntimeSecurityTests
         Assert.True(restored);
         await backend2.HeartbeatAsync(CancellationToken.None, printerName: "HP Unit");
         Assert.Equal($"Bearer {token}", handler2.Requests.Last().Auth);
+    }
+
+    /// <summary>
+    /// v0.8.1 isolation gate (Windows CI run 47423211536): every credential
+    /// path the layout resolves must stay inside the per-test root. The
+    /// invariant whose absence let pinned-bundle tests write the RAW token
+    /// to the real %AppData% — polluting every parallel fail-closed test.
+    /// </summary>
+    private static void AssertIsolated(LocalStorageLayout layout, string root)
+    {
+        var fullRoot = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+        Assert.StartsWith(fullRoot, Path.GetFullPath(layout.DeviceTokenPath), StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(fullRoot, Path.GetFullPath(layout.RawDeviceTokenPath), StringComparison.OrdinalIgnoreCase);
+        Assert.NotEqual(layout.DeviceTokenPath, layout.RawDeviceTokenPath);
     }
 
     // ── 2. Rotation persists the new credential (Windows-only) ─────────
@@ -148,6 +166,11 @@ public sealed class WindowsRuntimeSecurityTests
         await backend.PersistDeviceTokenAsync(oldToken, CancellationToken.None);
         var result = await backend.RotateDeviceTokenAsync(CancellationToken.None);
         Assert.Equal(newToken, result.DeviceToken);
+        // v0.8.1: persist-before-transition wrote the NEW raw credential to
+        // the layout's raw path (derived — inside this temp root).
+        Assert.True(File.Exists(layout.RawDeviceTokenPath),
+            "rotation must persist the new credential before the in-memory switch");
+        AssertIsolated(layout, root);
 
         // Persisted credential must be the NEW token (persist-before-transition).
         var handler2 = new StubHandler();
@@ -168,9 +191,12 @@ public sealed class WindowsRuntimeSecurityTests
         var layout = NewLayout(root);
         var backend = NewBackend(new HttpClient(new StubHandler()), layout);
         await backend.PersistDeviceTokenAsync("d".Repeat(64), CancellationToken.None);
-        Assert.True(File.Exists(layout.DeviceTokenPath));
+        // v0.8.1: the raw-format credential file (what persist/rotation
+        // actually writes) must exist at the DERIVED path inside the temp root.
+        Assert.True(File.Exists(layout.RawDeviceTokenPath));
+        AssertIsolated(layout, root);
         await backend.RevokeDeviceAsync(CancellationToken.None);
-        Assert.False(File.Exists(layout.DeviceTokenPath), "revocation must delete the DPAPI credential");
+        Assert.False(File.Exists(layout.RawDeviceTokenPath), "revocation must delete the DPAPI credential");
     }
 
     // ── 4. SQLite pragmas: WAL + busy_timeout (cross-platform, real) ───

@@ -258,12 +258,17 @@ public partial class App : Application
             // and the legacy path (%AppData%\...\device.dat) that MigrateDeviceToken() handles.
             // The previous code checked only the legacy path, so a user with the new path landed
             // on Login even with a valid token — see docs/AUDIT.md §11 + §16 item #5.
+            // v0.8.1: the RAW-format credential file (device-token.raw.dat — written by
+            // paste-pair/rotation since the v0.8.0 format separation) counts too: a device
+            // paired with a pasted token has NO JSON bundle on disk, only the raw file.
             var layout = _host.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Storage.LocalStorageLayout>();
             bool hasSavedCredentials = File.Exists(layout.DeviceTokenPath)
+                || File.Exists(layout.RawDeviceTokenPath)
                 || (layout.LegacyDeviceTokenPath is { } legacy && File.Exists(legacy));
-            Log.Information("Saved credentials: {Has} (current={Current}, legacy={Legacy})",
+            Log.Information("Saved credentials: {Has} (bundle={Current}, raw={Raw}, legacy={Legacy})",
                 hasSavedCredentials ? "FOUND" : "NOT FOUND",
                 File.Exists(layout.DeviceTokenPath),
+                File.Exists(layout.RawDeviceTokenPath),
                 layout.LegacyDeviceTokenPath is { } lp && File.Exists(lp));
 
             // Navigate to the right view — ALWAYS Login first (login-first UX).
@@ -1068,7 +1073,14 @@ public partial class App : Application
         try
         {
             var layout = _host!.Services.GetRequiredService<PrintShopCompanion.Infrastructure.Storage.LocalStorageLayout>();
-            var credPath = layout.DeviceTokenPath;
+            // v0.8.1: age the credential RESTORE would actually read — the raw
+            // file first (written by paste-pair/rotation since the v0.8.0
+            // format separation), falling back to the JSON bundle for legacy
+            // installs. Checking only the bundle made the 30-day rotation
+            // policy silently never fire for raw-only (paste-paired) devices.
+            var credPath = File.Exists(layout.RawDeviceTokenPath)
+                ? layout.RawDeviceTokenPath
+                : layout.DeviceTokenPath;
             if (!File.Exists(credPath)) return;
 
             var age = DateTimeOffset.UtcNow - File.GetLastWriteTimeUtc(credPath);
