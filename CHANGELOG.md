@@ -1,5 +1,147 @@
 # PrintShop Companion — Changelog
 
+## v1.0.3 — 2026-12-05 — Release engineering: device linking, storage-path ownership, print-safety hardening
+
+> v1.0.2 was prepared but never tagged; its device-authentication incident
+> fixes (see the v1.0.2 section below) ship together with everything in this
+> section. The version jumps to 1.0.3 so the auto-updater — which compares
+> against the assembly version (untagged builds self-report the 1.0.2
+> fallback) — correctly offers this release as newer.
+
+### New features
+- **Device Link (PR #4): authenticated account login → explicit device
+  linking.** The shopkeeper signs into the companion with their shop account
+  and clicks Link; the companion registers via the account session
+  (`POST /agents/register`, machineId dedupe), validates the returned device
+  token via heartbeat, and DPAPI-persists it. LinkingService single-flight
+  orchestration + DeviceLinkState 10-state coordinator + ReconnectBackoff +
+  DeviceLinkView (States A–E) + startup rewire (silent auto-repair retired;
+  DeviceLinkState-driven restore) + circuit breakers + Socket.IO
+  revocation/kick handling. Unlink is revoke-first (server row deleted before
+  the local credential clears); Re-link replaces the row; the account session
+  and local queue always survive device lifecycle operations (R1–R5).
+- **Diagnostics v1.0.2 follow-up:** three INDEPENDENT cloud facts with
+  per-check timestamps — reachability (any HTTP answer = reachable),
+  authentication (backend verdict + stable error code), registration
+  (server-confirmed identity only). Recovery recommendations keyed on the
+  error code; permanent authorization failures never offer a generic retry.
+  Non-secret pairing-identity metadata (`device-meta.json`) is persisted
+  next to the credential so Diagnostics can show who this machine was paired
+  as even while the credential is rejected.
+
+### Bug fixes
+- **P0 — renderer fallback could double-print.** A SumatraPDF timeout (job
+  possibly already accepted by the Windows spooler) fell through the
+  fallback chain to a RawGDI reprint of the same document, and a
+  full-chain failure was treated as cleanly retryable (another reprint
+  risk). The composite renderer now rethrows `SpoolerOutcomeUncertainException`
+  — never falls back past a possibly-partial submission — and the job parks
+  as UncertainSpooled/needs_review for operator resolution.
+- **P1 — cloud runtime never restarted after revoke → Re-link.** The
+  one-shot `_cloudConnectionStarted` guard left a freshly re-paired device
+  with no heartbeat, no Socket.IO and no job/command polling (marked
+  offline server-side ~30s later) until an app restart, while the UI showed
+  it as linked. Re-pairing now restarts the runtime and re-arms the
+  credential breaker.
+- **P1 — spooler outcome scan aborted on multi-queue machines.**
+  `PrintQueue.GetJob` throws (it does not return null) when the id belongs
+  to a different queue; the first foreign queue aborted the whole scan and
+  successful prints risked parking as UncertainSpooled. The scan now
+  continues per-queue.
+- **P1 — ticket pairing sent `"printerName": null` → 400 VALIDATION_ERROR.**
+  The SaaS schema is `printerName: optional` (not nullable); both production
+  callers omit it, so `POST /companion/pair` could never succeed. The pair
+  body is now serialized with the null-omitting writer (same fix class as
+  the register and job-status serializers).
+- **P1 — device-limit denials showed a generic failure.** The SaaS returns
+  402 `QUOTA_EXCEEDED` for maxDevices limits; the client keyed only on the
+  legacy `ENTITLEMENT_REQUIRED`. Both codes now map to the
+  EntitlementRequired outcome (explicit slot-free UI + renewal route).
+- **P2 — cloud PDF cleanup was never scheduled.** `/agents/jobs/{id}/received`
+  rejected the client's `receivedAt` format (offset `+00:00` vs the
+  schema's UTC-Z) and the 400 was silently swallowed; the receipt now sends
+  the accepted format.
+- **P2 — unsupported remote commands reported `failed` instead of
+  `rejected`.** The SaaS `rejected` status exists for exactly this case;
+  the companion now reports it (terminal, like failed).
+- **P2 — command-poll 401s delayed the credential breaker.** A 401 while
+  fetching commands was swallowed at Debug; the breaker only fired via the
+  heartbeat timer (~15s of bounded 401 spam). It now surfaces immediately.
+- **2026-12-04 crash — "Not signed in" during Link.** Typed HTTP clients are
+  transient; session/credential state used to live in per-instance fields,
+  so the LinkingService factory resolved a fresh backend with no session.
+  A process-wide thread-safe `AuthSessionState` singleton is now the single
+  authority (login/refresh/restore/sign-out/revocation + device token all
+  publish through it; 9 DI-level regression tests gate the fix).
+- **Device registration serializer:** nullable `os`/`version`/`printerName`/
+  `machineId` are now OMITTED instead of emitted as JSON nulls (the SaaS zod
+  schemas are optional, not nullable — a literal null fails with 400).
+
+### Security changes
+- **Raw-device-token storage-path ownership (the Windows CI 47423211536
+  fix).** The raw credential file (`device-token.raw.dat`, written by
+  rotation/paste-pair persistence) derives from ONE storage configuration:
+  explicit `Storage:RawDeviceTokenPath`, else `<DeviceTokenPath>.raw.dat`
+  when the bundle path is pinned, else the v1 contract default. A colliding
+  configuration (raw path == bundle path) fails fast at construction.
+  Layout-less backends no longer fall back to a machine-global path — they
+  throw. Credential persistence gained per-call staging names and
+  transient-lock retries on the atomic replace (concurrent-safe).
+- Three format-split gaps closed: the startup saved-credentials check, the
+  30-day rotation policy, and Diagnostics' CredentialsStored all recognize
+  raw-only (paste-paired) devices — previously misreported as unpaired /
+  never rotated.
+- No authentication, authorization, encryption or queue-safety behavior was
+  weakened anywhere in this release.
+
+### Local-storage changes (upgrade-safe)
+- NEW file: `%AppData%\PrintEXE\device-token.raw.dat` (DPAPI(raw token) —
+  written by rotation/paste-pair; separate from the JSON bundle at
+  `device-token.dat` by construction). Additive; readers remain
+  format-aware for both legacy shared-file formats (v0.5 bundle, pre-v0.8
+  raw-at-shared-path) and the v0.5/v0.4.7 migrations are unchanged. Logout
+  and revocation destroy BOTH formats (+ `.bak`s). No queue DB schema
+  change beyond the additive `companion_commands` `rejected` terminal
+  state (Phase F store already tolerant).
+
+### Upgrade considerations
+- From v1.0.1: the first launch re-validates the persisted credential via
+  heartbeat; a legacy-format token at any known location restores exactly
+  as before. Device linking requires signing in with the shop account once.
+- The v1.0.2 known limitation (one fresh login after the SERVER-side
+  rotation-state deploy) still applies to sessions issued before that fix.
+- Windows 10 1809+ / Windows 11 (self-contained .NET 10 win-x64 build).
+
+### Known issues (honest)
+- **Physical-printer end-to-end validation was NOT performed in this
+  environment** (no Windows desktop/printer here). Windows CI covers
+  compile (both TFMs), the full unit/integration suites (incl. real DPAPI
+  on the runner), XAML compilation + resource audit, publish validation,
+  real-WPF startup smoke, UI automation probe, fatal-path verification,
+  ZIP + MSI packaging and MSI install/upgrade/rollback smoke. The
+  physical-evidence checklist remains docs/recovery/PRINT-VALIDATION.md.
+- The update installer starts the new build without a health check — a
+  broken-but-present update requires manual recovery (restore from the
+  backup the updater leaves next to the app). The updater doc previously
+  overclaimed automatic rollback; treat a failed update as manual.
+- Non-permanent job failures retry with bounded backoff indefinitely
+  within a session (the per-session attempt cap is not enforced); a
+  restart or operator release still applies the cap.
+- A crash in the sub-second window between spooler-confirmed completion
+  and the completion report leaves the job locally Printed with the server
+  showing printing until the operator resolves it (server-side 24h
+  attempt-dedup makes a manual re-report safe).
+- The local Print Queue cancel is not state-validated (remote cancel_job
+  is); cancelling a Spooled job locally has no effect on paper already in
+  the spooler.
+- Phase-C remote-management commands (rename device/printer, default
+  printer, printer settings, restart flows) are not implemented in the
+  companion; the SaaS dashboard commands are reported `rejected`
+  (previously `failed`).
+- GDI-fallback prints frequently park as Uncertain (spooler id is looked
+  up after submission returns); operator review resolves them. GDI is only
+  reached after a clean pre-submission Sumatra failure on default configs.
+
 ## v1.0.2 — 2026-12-01 — Production device-authentication + sync-failure fixes
 
 Root-caused from the production log (companion-20261201): heartbeat 401,
