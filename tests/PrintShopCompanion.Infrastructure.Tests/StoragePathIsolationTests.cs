@@ -114,8 +114,9 @@ public sealed class StoragePathIsolationTests
         var layout = Layout(root, new StorageOptions { DeviceTokenPath = bundle });
 
         Assert.Equal(bundle, layout.DeviceTokenPath);
-        Assert.Equal(bundle + ".raw.dat", layout.RawDeviceTokenPath,
-            "pinning the bundle must pin the raw credential too (v0.8.1 derivation)");
+        // xUnit v2 has no message overload for Equal — the derivation rule is
+        // asserted by the value itself (see the class doc for the rule).
+        Assert.Equal(bundle + ".raw.dat", layout.RawDeviceTokenPath);
         AssertInside(root, layout.DeviceTokenPath);
         AssertInside(root, layout.RawDeviceTokenPath);
     }
@@ -165,8 +166,9 @@ public sealed class StoragePathIsolationTests
         var contractDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "PrintEXE");
-        Assert.Equal(Path.Combine(contractDir, "device-token.dat"), layout.DeviceTokenPath,
-            "the contract token family follows contract paths / explicit overrides, never rootOverride");
+        // The contract token family follows contract paths / explicit
+        // overrides, never rootOverride (v1 contract behaviour):
+        Assert.Equal(Path.Combine(contractDir, "device-token.dat"), layout.DeviceTokenPath);
         Assert.Equal(Path.Combine(contractDir, "device-token.raw.dat"), layout.RawDeviceTokenPath);
     }
 
@@ -308,8 +310,9 @@ public sealed class StoragePathIsolationTests
         var restored = await restoreBackend.RestoreAsync();
 
         Assert.True(restored);
-        Assert.Equal(rawToken, handler.LastBearer,
-            "restore must prefer the raw-format file, not mis-parse the JSON bundle as a token");
+        // Restore must prefer the raw-format file, not mis-parse the JSON
+        // bundle as a token (the v0.8.0 collision):
+        Assert.Equal(rawToken, handler.LastBearer);
         Assert.True(File.Exists(layout.RawDeviceTokenPath));
         Assert.True(File.Exists(layout.DeviceTokenPath),
             "both credential files must survive each other's writes");
