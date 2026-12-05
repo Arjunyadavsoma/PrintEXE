@@ -131,11 +131,12 @@ public sealed class DurableCommandStore
         public const string OutcomeUnknown = "outcome_unknown"; // terminal — crash interrupted, side effect uncertain
         public const string Expired = "expired";             // terminal — server-side expiry passed
         public const string Cancelled = "cancelled";         // terminal — server-side cancellation
+        public const string Rejected = "rejected";           // terminal — contract-level refusal (unsupported type; release audit M4)
     }
 
     /// <summary>The terminal states. Used for retention + the never-re-execute gate.</summary>
     public static readonly string[] TerminalStates =
-        { CommandState.Succeeded, CommandState.Failed, CommandState.OutcomeUnknown, CommandState.Expired, CommandState.Cancelled };
+        { CommandState.Succeeded, CommandState.Failed, CommandState.OutcomeUnknown, CommandState.Expired, CommandState.Cancelled, CommandState.Rejected };
 
     /// <summary>The non-terminal states (subject to restart recovery).</summary>
     public static readonly string[] NonTerminalStates =

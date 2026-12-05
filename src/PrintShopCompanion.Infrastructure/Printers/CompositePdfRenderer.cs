@@ -70,6 +70,22 @@ public sealed class CompositePdfRenderer : IPdfRenderer
                 _logger.LogInformation("Attempting print via {Renderer}", name);
                 return await renderer.PrintAsync(pdfPath, printerFullName, pageRange, copies, color, paperSize, duplex, ct);
             }
+            catch (SpoolerOutcomeUncertainException)
+            {
+                // P0 fix (release audit A-1): a renderer that died mid-submission
+                // leaves the physical outcome UNKNOWN — the document may already
+                // be in the Windows spooler. Falling through to the next renderer
+                // would print the SAME document a second time on paper (the
+                // default chain is sumatra → gdi, so a Sumatra timeout was
+                // followed by a GDI reprint of a possibly-already-spooled job).
+                // Surface the uncertainty: the JobProcessor parks the job as
+                // UncertainSpooled/needs_review for operator resolution instead
+                // of reprinting. Never fall back past an uncertain submission.
+                _logger.LogWarning(
+                    "Renderer {Renderer} left the spooler outcome UNCERTAIN (may have partially submitted) — NOT falling back to another renderer (double-print risk); surfacing for operator review",
+                    name);
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Renderer {Renderer} failed; trying next", name);

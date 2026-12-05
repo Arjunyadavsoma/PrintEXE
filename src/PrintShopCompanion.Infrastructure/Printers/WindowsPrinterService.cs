@@ -166,7 +166,23 @@ public sealed class WindowsPrinterService : IPrinterService, ISpoolerMonitor
         var server = new LocalPrintServer();
         foreach (var q in server.GetPrintQueues(new[] { EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections }))
         {
-            var info = q.GetJob(spoolerJobId);
+            PrintSystemJobInfo? info;
+            try
+            {
+                info = q.GetJob(spoolerJobId);
+            }
+            catch (Exception ex)
+            {
+                // P1 fix (release audit A-3): PrintQueue.GetJob THROWS (it does
+                // not return null) when the id does not belong to THIS queue —
+                // with multiple installed queues the scan must CONTINUE to the
+                // next queue, not abort (which classified every successful
+                // print as UncertainSpooled/needs_review). A completed+purged
+                // job also lands here on every queue; the tracker's
+                // foundInQueue:false observation below classifies it honestly.
+                _logger.LogDebug(ex, "GetJob({Id}) not found in queue {Queue} (continuing scan)", spoolerJobId, q.FullName);
+                continue;
+            }
             if (info is null) continue;
             // JobStatus.Printed means the document has physically left the printer.
             var printed = info.JobStatus.HasFlag(PrintJobStatus.Printed)

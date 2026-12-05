@@ -69,7 +69,9 @@ public class CommandExecutorTests
     {
         var exec = Make(out _, out _, out _, out _);
         var result = await exec.ExecuteAsync(Cmd("c1", "run_shell"), CancellationToken.None);
-        result.Status.Should().Be(CommandStatus.Failed);
+        // Release audit M4: an unsupported TYPE is a contract-level refusal —
+        // reported as 'rejected' (the SaaS status for exactly this), not 'failed'.
+        result.Status.Should().Be(CommandStatus.Rejected);
         result.Error.Should().Contain("Unsupported command type 'run_shell'");
     }
 

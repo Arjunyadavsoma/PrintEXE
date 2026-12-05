@@ -142,6 +142,17 @@ public sealed class CommandPoller
                 _logger.LogWarning("Device disabled — command polling paused. {Message}", ex.Message);
                 throw;
             }
+            catch (DeviceTokenRejectedException ex)
+            {
+                // P2 fix (release audit B-3): a 401 from the command fetch is a
+                // CREDENTIAL REJECTION — the App's timer callback routes it to
+                // HandleDeviceCredentialRejected (circuit breaker: stops
+                // heartbeat + polls + realtime). The generic catch below used to
+                // swallow it at Debug, so the breaker only fired via the
+                // heartbeat timer up to ~15s later (bounded 401 spam window).
+                _logger.LogWarning("Device credential REJECTED while fetching commands — surfacing to the circuit breaker. {Message}", ex.Message);
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "FetchPendingCommands failed (transient — will retry next tick)");

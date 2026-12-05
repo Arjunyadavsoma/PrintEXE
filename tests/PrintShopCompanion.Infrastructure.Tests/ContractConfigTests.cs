@@ -76,18 +76,21 @@ public class ContractConfigTests
     public void CommandStatus_All_matches_the_SaaS_REPORTABLE_STATUSES_enum()
     {
         // Phase F: the SaaS REPORTABLE_STATUSES (route.ts, commit ce75cd26)
-        // now includes 'outcome_unknown' — 6 values, not 5. The companion
-        // may report all 6. This test guards against drift: if the SaaS adds
-        // or removes a value, this test must be updated in lockstep.
-        CommandStatus.All.Should().HaveCount(6);
+        // now includes 'outcome_unknown'. Release audit M4 (v1.0.3): the SaaS
+        // enum also includes 'rejected' (its documented meaning: unsupported
+        // command type for this agent kind) — the companion now reports it
+        // for allowlist misses instead of 'failed'. This test guards against
+        // drift: if the SaaS adds or removes a value, this test must be
+        // updated in lockstep.
+        CommandStatus.All.Should().HaveCount(7);
         CommandStatus.All.Should().Contain(new[]
         {
-            "delivered", "accepted", "executing", "succeeded", "failed", "outcome_unknown",
+            "delivered", "accepted", "executing", "succeeded", "failed", "outcome_unknown", "rejected",
         });
         // The terminal subset the SaaS treats as terminal (sets executedAt).
         CommandStatus.Terminal.Should().BeEquivalentTo(new[]
         {
-            "succeeded", "failed", "outcome_unknown",
+            "succeeded", "failed", "outcome_unknown", "rejected",
         });
     }
 }

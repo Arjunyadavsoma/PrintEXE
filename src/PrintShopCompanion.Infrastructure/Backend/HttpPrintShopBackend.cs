@@ -281,7 +281,14 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         };
         using var req = new HttpRequestMessage(HttpMethod.Post, url)
         {
-            Content = JsonContent.Create(body),
+            // P1 fix (release audit M1): serialize with the null-OMITTING
+            // writer. Both production callers omit printerName, and the SaaS
+            // zod schema is printerName: z.string().max(200).optional() —
+            // NOT nullable — so a literal "printerName":null fails validation
+            // with 400 VALIDATION_ERROR and ticket pairing cannot succeed.
+            // Same defect class + fix as RegisterDeviceForLinkAsync
+            // (JsonOmitNulls) and the job-status route (JsonWrite).
+            Content = JsonContent.Create(body, mediaType: null, options: JsonWrite),
         };
         // NO AddAuth — the ticket IS the authorization for this endpoint.
         req.Headers.UserAgent.Add(new ProductInfoHeaderValue("PrintShopCompanion", ThisApp.Version));
@@ -1247,7 +1254,13 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
         {
             Checksum = hexChecksum,           // pure hex, no prefix
             FileSize = fileSize,
-            ReceivedAt = receivedAt.ToString("O"),
+            // P2 fix (release audit M3): the SaaS zod is z.string().datetime()
+            // (offset:false) — a DateTimeOffset.ToString("O") carries a
+            // "+00:00" offset, which the schema REJECTS with 400 (silently
+            // swallowed by the JobProcessor's catch, so cloud cleanup was
+            // never scheduled). DateTime(Kind=Utc).ToString("O") emits the
+            // trailing "Z" the schema accepts.
+            ReceivedAt = receivedAt.UtcDateTime.ToString("O"),
         };
         using var req = new HttpRequestMessage(HttpMethod.Post, url)
         {

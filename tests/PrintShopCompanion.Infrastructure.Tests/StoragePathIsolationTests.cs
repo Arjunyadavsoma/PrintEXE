@@ -291,9 +291,11 @@ public sealed class StoragePathIsolationTests
         // 2. The bundle writer (DeviceTokenStore's wire format — DPAPI(JSON)).
         //    Written directly (not via the store's ctor, which would run the
         //    real-machine v0.5 migration probe) using the exact wire shape the
-        //    format-aware reader parses.
+        //    format-aware reader parses (camelCase Web defaults).
         Directory.CreateDirectory(Path.GetDirectoryName(layout.DeviceTokenPath)!);
-        var bundleJson = $$"""{"deviceToken":{"token":"{{bundleToken}}","shopId":"shop-1","agentId":"agent-1"}}""";
+        var bundleJson = System.Text.Json.JsonSerializer.Serialize(
+            new { deviceToken = new { token = bundleToken } },
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
         await File.WriteAllBytesAsync(layout.DeviceTokenPath,
             ProtectedData.Protect(
                 System.Text.Encoding.UTF8.GetBytes(bundleJson),

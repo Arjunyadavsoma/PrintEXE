@@ -164,8 +164,14 @@ public sealed class LinkingService
                     "This computer is already linked to this shop. Use Re-link to replace it.",
                     existing: ex.Message);
             }
-            catch (PrintShopApiException ex) when (ex.ErrorCode == "ENTITLEMENT_REQUIRED")
+            catch (PrintShopApiException ex) when (ex.ErrorCode == "ENTITLEMENT_REQUIRED" || ex.ErrorCode == "QUOTA_EXCEEDED")
             {
+                // P1 fix (release audit M2): the SaaS's device-limit denial is
+                // 402 QUOTA_EXCEEDED (requireQuota 'maxDevices' — app-error.ts,
+                // quota-gate.ts) with error.details {limit, planKey, renewalRoute};
+                // ENTITLEMENT_REQUIRED (403) is the documented legacy code.
+                // Accept BOTH so the EntitlementRequired outcome (state machine
+                // T8 — explicit slot-free UI) actually fires.
                 return LinkResult.Err(LinkOutcome.EntitlementRequired, ex.Message);
             }
             catch (PrintShopApiException ex) when (ex.ErrorCode == "UNAUTHORIZED" || ex.ErrorCode == "DEVICE_REFRESH_INVALID" || ex.ErrorCode == "DEVICE_REFRESH_REPLAYED" || ex.ErrorCode == "DEVICE_REFRESH_EXPIRED")

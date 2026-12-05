@@ -855,10 +855,16 @@ public partial class App : Application
         Log.Information("FileRetentionManager started");
     }
 
-    /// <summary>Called by LoginViewModel after successful DEVICE pairing:
-    /// starts the local pipeline AND the device-token cloud connection.</summary>
+    /// <summary>Called by LoginViewModel/DeviceLinkViewModel after successful
+    /// DEVICE pairing (first link OR re-link): starts the local pipeline AND
+    /// the device-token cloud connection.</summary>
     internal async Task OnPairingSucceededAsync()
     {
+        // P1 fix (release audit A-2): a fresh pairing — first link OR Re-link
+        // after a rejection — re-arms the credential breaker. The new
+        // credential deserves full breaker protection from its first
+        // heartbeat (the disabled-recovery resume does the same).
+        _credentialRejectionHandled = 0;
         await StartLocalPipelineAsync();
         await StartCloudConnectionAsync();
         await TryRotateStaleCredentialAsync();
@@ -868,7 +874,16 @@ public partial class App : Application
     {
         if (Interlocked.CompareExchange(ref _cloudConnectionStarted, 1, 0) == 1)
         {
-            Log.Debug("Cloud connection already started - skipping duplicate start");
+            // P1 fix (release audit A-2): the one-time event wiring above already
+            // ran, but the RUNTIME may have been stopped by the credential-
+            // rejection breaker since (revoke → Re-link). Restart it —
+            // StartCloudRuntimeAsync is idempotent (leftover timers disposed
+            // first) — so a freshly re-paired device immediately regains
+            // heartbeat + Socket.IO + the command/job polls. Previously this
+            // early-return left the device dark (marked offline server-side
+            // ~30s later) until an app restart while the UI showed it linked.
+            Log.Information("Cloud connection already wired — restarting the cloud runtime after (re-)pairing");
+            await StartCloudRuntimeAsync();
             return;
         }
         try

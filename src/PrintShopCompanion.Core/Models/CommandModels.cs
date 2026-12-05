@@ -96,6 +96,15 @@ public static class CommandStatus
     /// </summary>
     public const string Expired = "expired";
 
+    /// <summary>
+    /// P2 fix (release audit M4): the SaaS REPORTABLE_STATUSES enum includes
+    /// 'rejected' — its intended meaning is exactly "unsupported command
+    /// type for this agent kind" (companion/commands route). The companion
+    /// reported such commands as 'failed', misrepresenting a contract-level
+    /// refusal as an execution error on the dashboard. Terminal, like failed.
+    /// </summary>
+    public const string Rejected = "rejected";
+
     /// <summary>Phase F — cancelled. Server-side only (companion observes, never sets).</summary>
     public const string Cancelled = "cancelled";
 
@@ -106,7 +115,7 @@ public static class CommandStatus
     /// </summary>
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        Delivered, Accepted, Executing, Succeeded, Failed, OutcomeUnknown,
+        Delivered, Accepted, Executing, Succeeded, Failed, OutcomeUnknown, Rejected,
     };
 
     /// <summary>
@@ -114,7 +123,7 @@ public static class CommandStatus
     /// </summary>
     public static readonly IReadOnlySet<string> Terminal = new HashSet<string>(StringComparer.Ordinal)
     {
-        Succeeded, Failed, OutcomeUnknown,
+        Succeeded, Failed, OutcomeUnknown, Rejected,
     };
 }
 

@@ -101,7 +101,10 @@ public sealed class CommandExecutor
         if (!CommandType.IsAllowed(command.CommandType))
         {
             _logger.LogWarning("Rejecting unsupported command {CommandId} type={Type}", command.Id, command.CommandType);
-            return Failed(command.Id, $"Unsupported command type '{command.CommandType}'. Allowed: {string.Join(", ", CommandType.All)}");
+            // P2 fix (release audit M4): an unsupported TYPE is a contract-level
+            // refusal, not an execution failure — the SaaS 'rejected' status
+            // exists for exactly this (dashboard shows the right lifecycle).
+            return Rejected(command.Id, $"Unsupported command type '{command.CommandType}'. The companion supports: {string.Join(", ", CommandType.All)}.");
         }
 
         // 2. Validate expiry (defense in depth — the backend already filters).
@@ -132,7 +135,7 @@ public sealed class CommandExecutor
                 var t when t == CommandType.RetryJob => await RetryJobAsync(command, ct),
                 var t when t == CommandType.TestPrint => await TestPrintAsync(command, ct),
                 var t when t == CommandType.Diagnostics => await DiagnosticsAsync(command, ct),
-                _ => Failed(command.Id, $"Unmapped command type '{command.CommandType}' (allowlist passed but no handler)."),
+                _ => Rejected(command.Id, $"Unmapped command type '{command.CommandType}' (allowlist passed but no handler)."),
             };
         }
         catch (Exception ex)
@@ -528,6 +531,14 @@ public sealed class CommandExecutor
 
     private static CommandExecutionResult Failed(string commandId, string error) =>
         new(commandId, CommandStatus.Failed, null, error);
+
+    /// <summary>
+    /// P2 fix (release audit M4): contract-level refusal (unsupported command
+    /// type) — terminal like failed, but reported as 'rejected' so the
+    /// dashboard shows the correct lifecycle state.
+    /// </summary>
+    private static CommandExecutionResult Rejected(string commandId, string error) =>
+        new(commandId, CommandStatus.Rejected, null, error);
 }
 
 /// <summary>
