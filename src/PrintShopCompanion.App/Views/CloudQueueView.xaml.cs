@@ -14,9 +14,9 @@ using PrintShopCompanion.App.ViewModels;
 public partial class CloudQueueView : UserControl
 {
     private readonly CloudQueueViewModel _vm;
-    private readonly Core.Contracts.INavigationService _nav;
+    private readonly Services.INavigationService _nav;
 
-    public CloudQueueView(CloudQueueViewModel vm, Core.Contracts.INavigationService nav)
+    public CloudQueueView(CloudQueueViewModel vm, Services.INavigationService nav)
     {
         InitializeComponent();
         _vm = vm;
