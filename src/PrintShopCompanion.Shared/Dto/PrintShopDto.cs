@@ -994,3 +994,426 @@ public sealed class TokenRotationResponseDto
     [JsonPropertyName("warning")]
     public string? Warning { get; init; }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shopkeeper operator routes (cloud print console + device fleet):
+//   GET    /api/v1/shop/queue
+//   POST   /api/v1/shop/queue/{taskId}/action
+//   POST   /api/v1/shop/queue/reorder
+//   POST   /api/v1/shops/me/jobs/{jobId}/resolve
+//   GET    /api/v1/shops/me/jobs?status=
+//   GET    /api/v1/shops/me/devices            (+ /{deviceId}, PATCH, DELETE)
+//   POST   /api/v1/shops/me/devices/{deviceId}/rotate-token
+// All responses are envelope-wrapped ({success, data}); these DTOs model the
+// data field. Domain records live in Core.Contracts (IShopBackend.cs) — Core
+// does not reference Shared, so HttpShopBackend maps wire → domain.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// <summary>Wire DTO for the data field of GET /api/v1/shop/queue.</summary>
+public sealed class CloudQueueEnvelopeDto
+{
+    [JsonPropertyName("tasks")]
+    public required List<CloudQueueTaskDto> Tasks { get; init; }
+
+    [JsonPropertyName("count")]
+    public int Count { get; init; }
+}
+
+/// <summary>One task row in GET /api/v1/shop/queue.</summary>
+public sealed class CloudQueueTaskDto
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    /// <summary>The originating order id — null for walk-in/manual tasks.</summary>
+    [JsonPropertyName("orderId")]
+    public string? OrderId { get; init; }
+
+    [JsonPropertyName("fileId")]
+    public required string FileId { get; init; }
+
+    /// <summary>queued | assigned | dispatched | received | printing | spooled | completed | printed | uncertain | failed | cancelled | needs_review.</summary>
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    /// <summary>0 (normal) | 10 (high).</summary>
+    [JsonPropertyName("priority")]
+    public int Priority { get; init; }
+
+    [JsonPropertyName("position")]
+    public required string Position { get; init; }
+
+    [JsonPropertyName("isHeld")]
+    public bool IsHeld { get; init; }
+
+    /// <summary>AUTO | MANUAL_ONLY.</summary>
+    [JsonPropertyName("executorMode")]
+    public required string ExecutorMode { get; init; }
+
+    [JsonPropertyName("claimedByAgentId")]
+    public string? ClaimedByAgentId { get; init; }
+
+    /// <summary>full | color_set | bw_set — null when not a set task.</summary>
+    [JsonPropertyName("kind")]
+    public string? Kind { get; init; }
+
+    [JsonPropertyName("copies")]
+    public int? Copies { get; init; }
+
+    /// <summary>bw | color — null when not part of the task settings.</summary>
+    [JsonPropertyName("colorMode")]
+    public string? ColorMode { get; init; }
+
+    [JsonPropertyName("setLabel")]
+    public string? SetLabel { get; init; }
+
+    [JsonPropertyName("printerId")]
+    public string? PrinterId { get; init; }
+
+    /// <summary>Optimistic-concurrency version.</summary>
+    [JsonPropertyName("version")]
+    public int Version { get; init; }
+
+    /// <summary>PC | MOBILE — the executor kind that last touched the task, or null.</summary>
+    [JsonPropertyName("lastExecutorKind")]
+    public string? LastExecutorKind { get; init; }
+
+    [JsonPropertyName("executorLabel")]
+    public required string ExecutorLabel { get; init; }
+
+    [JsonPropertyName("createdAt")]
+    public DateTimeOffset CreatedAt { get; init; }
+}
+
+/// <summary>Wire DTO for the data field of POST /api/v1/shop/queue/{taskId}/action.</summary>
+public sealed class QueueActionResponseDto
+{
+    /// <summary>The echoed action verb (hold|release|priority|reprint|toTop).</summary>
+    [JsonPropertyName("action")]
+    public required string Action { get; init; }
+
+    [JsonPropertyName("taskId")]
+    public required string TaskId { get; init; }
+
+    [JsonPropertyName("done")]
+    public bool Done { get; init; }
+}
+
+/// <summary>Wire DTO for the data field of POST /api/v1/shop/queue/reorder.</summary>
+public sealed class QueueReorderResponseDto
+{
+    [JsonPropertyName("reordered")]
+    public bool Reordered { get; init; }
+}
+
+/// <summary>Wire DTO for the data field of POST /api/v1/shops/me/jobs/{jobId}/resolve.</summary>
+public sealed class JobResolutionResponseDto
+{
+    [JsonPropertyName("jobId")]
+    public required string JobId { get; init; }
+
+    /// <summary>completed | failed.</summary>
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    [JsonPropertyName("resolvedBy")]
+    public string? ResolvedBy { get; init; }
+
+    [JsonPropertyName("resolvedAt")]
+    public DateTimeOffset? ResolvedAt { get; init; }
+
+    [JsonPropertyName("message")]
+    public string? Message { get; init; }
+}
+
+/// <summary>Wire DTO for the data field of GET /api/v1/shops/me/jobs.</summary>
+public sealed class ShopJobsEnvelopeDto
+{
+    [JsonPropertyName("jobs")]
+    public required List<ShopJobDto> Jobs { get; init; }
+
+    [JsonPropertyName("count")]
+    public int Count { get; init; }
+}
+
+/// <summary>One job row in GET /api/v1/shops/me/jobs.</summary>
+public sealed class ShopJobDto
+{
+    [JsonPropertyName("jobId")]
+    public required string JobId { get; init; }
+
+    [JsonPropertyName("fileId")]
+    public required string FileId { get; init; }
+
+    [JsonPropertyName("fileName")]
+    public string? FileName { get; init; }
+
+    /// <summary>queued | assigned | dispatched | received | printing | spooled | completed | printed | uncertain | failed | cancelled | needs_review.</summary>
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    [JsonPropertyName("attempts")]
+    public int Attempts { get; init; }
+
+    [JsonPropertyName("lastError")]
+    public string? LastError { get; init; }
+
+    [JsonPropertyName("startedAt")]
+    public DateTimeOffset? StartedAt { get; init; }
+
+    [JsonPropertyName("completedAt")]
+    public DateTimeOffset? CompletedAt { get; init; }
+
+    [JsonPropertyName("createdAt")]
+    public DateTimeOffset CreatedAt { get; init; }
+
+    [JsonPropertyName("queuedAt")]
+    public DateTimeOffset? QueuedAt { get; init; }
+
+    [JsonPropertyName("deviceId")]
+    public string? DeviceId { get; init; }
+
+    [JsonPropertyName("deviceName")]
+    public string? DeviceName { get; init; }
+
+    [JsonPropertyName("devicePrinterName")]
+    public string? DevicePrinterName { get; init; }
+}
+
+/// <summary>Wire DTO for the data field of GET /api/v1/shops/me/devices.</summary>
+public sealed class DeviceFleetEnvelopeDto
+{
+    [JsonPropertyName("devices")]
+    public required List<DeviceDto> Devices { get; init; }
+}
+
+/// <summary>
+/// One device row in GET /api/v1/shops/me/devices — also the updated row the
+/// PATCH on the same route returns.
+/// </summary>
+public sealed class DeviceDto
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("isOnline")]
+    public bool IsOnline { get; init; }
+
+    [JsonPropertyName("isEnabled")]
+    public bool IsEnabled { get; init; }
+
+    [JsonPropertyName("lastSeenAt")]
+    public DateTimeOffset? LastSeenAt { get; init; }
+
+    [JsonPropertyName("printerName")]
+    public string? PrinterName { get; init; }
+
+    [JsonPropertyName("version")]
+    public string? Version { get; init; }
+
+    [JsonPropertyName("os")]
+    public string? Os { get; init; }
+
+    [JsonPropertyName("createdAt")]
+    public DateTimeOffset CreatedAt { get; init; }
+}
+
+/// <summary>Wire DTO for the data field of GET /api/v1/shops/me/devices/{deviceId}.</summary>
+public sealed class DeviceDetailEnvelopeDto
+{
+    [JsonPropertyName("device")]
+    public required DeviceDetailDto Device { get; init; }
+
+    [JsonPropertyName("printers")]
+    public List<DevicePrinterDto> Printers { get; init; } = new();
+
+    [JsonPropertyName("activeTasks")]
+    public List<DeviceActiveTaskDto> ActiveTasks { get; init; } = new();
+
+    /// <summary>The last 20 commands issued to this device.</summary>
+    [JsonPropertyName("commands")]
+    public List<DeviceCommandDto> Commands { get; init; } = new();
+}
+
+/// <summary>The device object inside GET /shops/me/devices/{id}: every DeviceDto field plus the detail-only fields.</summary>
+public sealed class DeviceDetailDto
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("isOnline")]
+    public bool IsOnline { get; init; }
+
+    [JsonPropertyName("isEnabled")]
+    public bool IsEnabled { get; init; }
+
+    [JsonPropertyName("lastSeenAt")]
+    public DateTimeOffset? LastSeenAt { get; init; }
+
+    [JsonPropertyName("printerName")]
+    public string? PrinterName { get; init; }
+
+    [JsonPropertyName("version")]
+    public string? Version { get; init; }
+
+    [JsonPropertyName("os")]
+    public string? Os { get; init; }
+
+    [JsonPropertyName("createdAt")]
+    public DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>online | stale | offline | disabled.</summary>
+    [JsonPropertyName("health")]
+    public required string Health { get; init; }
+
+    /// <summary>PC | MOBILE.</summary>
+    [JsonPropertyName("kind")]
+    public required string Kind { get; init; }
+
+    [JsonPropertyName("platform")]
+    public string? Platform { get; init; }
+
+    [JsonPropertyName("appVersion")]
+    public string? AppVersion { get; init; }
+
+    [JsonPropertyName("capabilities")]
+    public IReadOnlyList<string> Capabilities { get; init; } = Array.Empty<string>();
+
+    [JsonPropertyName("agentName")]
+    public string? AgentName { get; init; }
+
+    [JsonPropertyName("updatedAt")]
+    public DateTimeOffset? UpdatedAt { get; init; }
+}
+
+/// <summary>A printer row inside GET /shops/me/devices/{id}.</summary>
+public sealed class DevicePrinterDto
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("systemName")]
+    public required string SystemName { get; init; }
+
+    [JsonPropertyName("displayName")]
+    public string? DisplayName { get; init; }
+
+    [JsonPropertyName("supportsColor")]
+    public bool SupportsColor { get; init; }
+
+    [JsonPropertyName("supportsDuplex")]
+    public bool SupportsDuplex { get; init; }
+
+    [JsonPropertyName("paperSizes")]
+    public IReadOnlyList<string> PaperSizes { get; init; } = Array.Empty<string>();
+
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; init; }
+
+    [JsonPropertyName("lastSeenAt")]
+    public DateTimeOffset? LastSeenAt { get; init; }
+}
+
+/// <summary>An active-task row inside GET /shops/me/devices/{id}.</summary>
+public sealed class DeviceActiveTaskDto
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    [JsonPropertyName("claimLeaseExpiresAt")]
+    public DateTimeOffset? ClaimLeaseExpiresAt { get; init; }
+
+    [JsonPropertyName("version")]
+    public int Version { get; init; }
+
+    [JsonPropertyName("updatedAt")]
+    public DateTimeOffset? UpdatedAt { get; init; }
+}
+
+/// <summary>A command row inside GET /shops/me/devices/{id} (last 20).</summary>
+public sealed class DeviceCommandDto
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("commandType")]
+    public required string CommandType { get; init; }
+
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    /// <summary>The command payload as a raw JSON object.</summary>
+    [JsonPropertyName("payload")]
+    public System.Text.Json.JsonElement? Payload { get; init; }
+
+    /// <summary>The execution result as a raw JSON object, when the command finished.</summary>
+    [JsonPropertyName("result")]
+    public System.Text.Json.JsonElement? Result { get; init; }
+
+    [JsonPropertyName("initiatedBy")]
+    public string? InitiatedBy { get; init; }
+
+    [JsonPropertyName("expiresAt")]
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    [JsonPropertyName("deliveredAt")]
+    public DateTimeOffset? DeliveredAt { get; init; }
+
+    [JsonPropertyName("executedAt")]
+    public DateTimeOffset? ExecutedAt { get; init; }
+
+    [JsonPropertyName("createdAt")]
+    public DateTimeOffset CreatedAt { get; init; }
+}
+
+/// <summary>Wire DTO for the data field of DELETE /api/v1/shops/me/devices/{deviceId}.</summary>
+public sealed class DeviceRevokeResponseDto
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("revoked")]
+    public bool Revoked { get; init; }
+
+    /// <summary>How many of the device's queued jobs were cancelled (and requeued) by the revocation.</summary>
+    [JsonPropertyName("cancelledJobs")]
+    public int CancelledJobs { get; init; }
+
+    [JsonPropertyName("message")]
+    public string? Message { get; init; }
+}
+
+/// <summary>Wire DTO for the data field of POST /api/v1/shops/me/devices/{deviceId}/rotate-token.</summary>
+public sealed class DeviceRotateTokenResponseDto
+{
+    [JsonPropertyName("id")]
+    public required string Id { get; init; }
+
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    /// <summary>The NEW device token (64-char hex) — returned exactly ONCE.</summary>
+    [JsonPropertyName("deviceToken")]
+    public required string DeviceToken { get; init; }
+
+    [JsonPropertyName("warning")]
+    public string? Warning { get; init; }
+
+    [JsonPropertyName("rotatedAt")]
+    public DateTimeOffset? RotatedAt { get; init; }
+}

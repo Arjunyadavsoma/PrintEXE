@@ -103,6 +103,39 @@ public interface IPrintShopBackend
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Contract v1.3 (Phase C.2) — <c>POST /api/v1/agents/config/ack</c>,
+    /// device-token auth. Reports whether a desired printer-config revision
+    /// (<c>apply_printer_settings</c>) was APPLIED locally. A server-ACCEPTED
+    /// command NEVER implies applied configuration — this ack is the truth:
+    /// <c>applied:true</c> advances the printer's acknowledged revision;
+    /// <c>applied:false</c> records the error (required, ≤1000 chars) while
+    /// the desired config is kept for retry. Idempotent per
+    /// (printerId, ackRev) — replaying the same successful ack is absorbed
+    /// (<see cref="ConfigAckResult.IdempotentReplay"/>), an older ackRev is
+    /// skipped without regressing the acknowledged revision
+    /// (<see cref="ConfigAckResult.Skipped"/>).
+    /// <para><paramref name="ackRev"/> is the <c>desiredConfigRev</c> the
+    /// device is acknowledging (from the command payload's
+    /// <c>printerConfig</c> piggyback block) — never a fabricated revision.</para>
+    /// </summary>
+    /// <remarks>
+    /// Default interface implementation (the same additive pattern as
+    /// <see cref="ServerAgentId"/>): Phase C config-ack is exercised only by
+    /// the command executor and its fakes, so pre-existing backend fakes keep
+    /// compiling and fail loudly if the path is ever hit unexpectedly. The
+    /// HTTP implementation (Infrastructure) and the test fakes that need it
+    /// override this member.
+    /// </remarks>
+    Task<ConfigAckResult> ReportConfigAckAsync(
+        string printerId,
+        int ackRev,
+        bool applied,
+        string? error = null,
+        CancellationToken cancellationToken = default)
+        => throw new NotImplementedException(
+            "ReportConfigAckAsync (POST /api/v1/agents/config/ack, contract v1.3) is not implemented by this backend.");
+
+    /// <summary>
     /// Exchange the stored device token for a short-lived JWT (15 min TTL).
     /// The JWT is used ONLY for Socket.IO auth (emit <c>auth {token: jwt}</c>
     /// after connecting). REST calls continue to use the device token

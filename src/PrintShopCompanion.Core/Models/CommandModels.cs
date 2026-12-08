@@ -41,6 +41,14 @@ public sealed class PendingCommand
 /// The v1 contract remote-command allowlist (contract §8). The companion
 /// rejects any command whose type is not in this enum. Adding a value here
 /// is a contract change — coordinate with Agent 1.
+/// <para><b>Contract v1.3 (Phase C):</b> the SaaS command catalogue grew
+/// from 7 to 16 types (src/lib/commands/catalogue.ts — the single source of
+/// truth for what the cloud may enqueue as a DeviceCommand row). The 9
+/// Phase C additions are remote-management types: device/printer renaming,
+/// per-purpose default printers, a local enable/disable routing flag,
+/// desired-config pushes (with the config-ack loop), and three self-healing
+/// restarts. ContractArtifactTests pins this allowlist against the
+/// regenerated schema artifact's commandIssueTypes enum.</para>
 /// </summary>
 public static class CommandType
 {
@@ -52,10 +60,24 @@ public static class CommandType
     public const string TestPrint = "test_print";
     public const string Diagnostics = "diagnostics";
 
+    // ── Phase C.1 additions (SaaS remote-management catalogue) ──
+
+    public const string RenameDevice = "rename_device";
+    public const string RenamePrinter = "rename_printer";
+    public const string SetDefaultPrinter = "set_default_printer";
+    public const string EnablePrinter = "enable_printer";
+    public const string DisablePrinter = "disable_printer";
+    public const string ApplyPrinterSettings = "apply_printer_settings";
+    public const string RestartSync = "restart_sync";
+    public const string RefreshCloudConnection = "refresh_cloud_connection";
+    public const string RestartApplication = "restart_application";
+
     /// <summary>All allowlisted command types. Used by the executor to reject unsupported commands.</summary>
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         RefreshPrinters, Pause, Resume, CancelJob, RetryJob, TestPrint, Diagnostics,
+        RenameDevice, RenamePrinter, SetDefaultPrinter, EnablePrinter, DisablePrinter,
+        ApplyPrinterSettings, RestartSync, RefreshCloudConnection, RestartApplication,
     };
 
     /// <summary>True if <paramref name="type"/> is in the v1 allowlist (case-insensitive).</summary>
@@ -169,4 +191,35 @@ public sealed record CommandReportResult(
 
     /// <summary>Convenience for callers that only want a yes/no. Kept for backward compat with the Phase 2 poller.</summary>
     public bool Applied => Accepted;
+}
+
+/// <summary>
+/// Result of <c>POST /api/v1/agents/config/ack</c> (contract v1.3, Phase C.2)
+/// — the reporting half of the desired/reported printer-config loop. A
+/// server-ACCEPTED <c>apply_printer_settings</c> command NEVER implies
+/// applied configuration; THIS ack is the truth. Sent by the executor after
+/// it applies (or fails to apply) a desired-config push:
+/// <c>applied:true</c> advances the printer's acknowledged revision;
+/// <c>applied:false</c> records the error while keeping the desired config.
+/// <para>Idempotent per (printerId, ackRev): replaying the SAME successful
+/// ackRev is absorbed (<see cref="IdempotentReplay"/>); an ackRev OLDER than
+/// the recorded <see cref="ConfigAckRev"/> is skipped (<see cref="Skipped"/>
+/// + <see cref="Reason"/>) without regressing the acknowledged revision.</para>
+/// </summary>
+public sealed record ConfigAckResult(
+    string? PrinterId,
+    int AckRev,
+    bool Applied,
+    int? ConfigAckRev,
+    int? DesiredConfigRev,
+    string? Error,
+    bool IdempotentReplay,
+    bool? Skipped = null,
+    string? Reason = null)
+{
+    /// <summary>True when the backend absorbed the ack as a duplicate of an already-recorded successful ack.</summary>
+    public bool WasIdempotentReplay => IdempotentReplay;
+
+    /// <summary>True when the backend skipped the ack as a stale (out-of-order) revision.</summary>
+    public bool WasSkipped => Skipped == true;
 }

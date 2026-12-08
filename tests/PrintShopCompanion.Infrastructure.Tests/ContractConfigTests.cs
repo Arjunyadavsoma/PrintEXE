@@ -39,9 +39,20 @@ public class ContractConfigTests
     [InlineData(CommandType.RetryJob)]
     [InlineData(CommandType.TestPrint)]
     [InlineData(CommandType.Diagnostics)]
-    public void CommandType_allowlist_accepts_all_seven_contract_types(string type)
+    // ── Phase C.1 additions (contract v1.3 — SaaS remote-management catalogue) ──
+    [InlineData(CommandType.RenameDevice)]
+    [InlineData(CommandType.RenamePrinter)]
+    [InlineData(CommandType.SetDefaultPrinter)]
+    [InlineData(CommandType.EnablePrinter)]
+    [InlineData(CommandType.DisablePrinter)]
+    [InlineData(CommandType.ApplyPrinterSettings)]
+    [InlineData(CommandType.RestartSync)]
+    [InlineData(CommandType.RefreshCloudConnection)]
+    [InlineData(CommandType.RestartApplication)]
+    public void CommandType_allowlist_accepts_all_sixteen_contract_types(string type)
     {
-        // v1 contract §8: the allowlist is exactly these 7 command types.
+        // v1 contract §8 + Phase C (contract v1.3): the allowlist is exactly
+        // these 16 command types (7 shipped core + 9 remote-management).
         CommandType.IsAllowed(type).Should().BeTrue();
     }
 
@@ -62,13 +73,19 @@ public class ContractConfigTests
     }
 
     [Fact]
-    public void CommandType_All_has_exactly_seven_types()
+    public void CommandType_All_has_exactly_sixteen_types()
     {
-        CommandType.All.Should().HaveCount(7);
+        // Contract v1.3 (Phase C.1): 7 shipped core + 9 remote-management
+        // types. ContractArtifactTests additionally pins this set against the
+        // regenerated schema artifact's commandIssueTypes enum.
+        CommandType.All.Should().HaveCount(16);
         CommandType.All.Should().Contain(new[]
         {
             "refresh_printers", "pause", "resume",
             "cancel_job", "retry_job", "test_print", "diagnostics",
+            "rename_device", "rename_printer", "set_default_printer",
+            "enable_printer", "disable_printer", "apply_printer_settings",
+            "restart_sync", "refresh_cloud_connection", "restart_application",
         });
     }
 

@@ -455,6 +455,129 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     }
 
     /// <summary>
+    /// Contract v1.3 (Phase C.2) — POST /api/v1/agents/config/ack, device-token
+    /// auth. Reports whether a desired printer-config revision
+    /// (<c>apply_printer_settings</c>) was APPLIED locally. A server-accepted
+    /// command NEVER implies applied configuration — this ack is the truth:
+    /// <c>applied:true</c> advances the printer's acknowledged revision;
+    /// <c>applied:false</c> records the error while the desired config is kept.
+    /// <para>The SaaS zod (<c>AckSchema</c>) requires <c>error</c> when
+    /// <c>applied:false</c> and FORBIDS it when <c>applied:true</c>; this client
+    /// enforces the same rule before the network round-trip and truncates the
+    /// error to the 1000-char cap (the same discipline as
+    /// <see cref="TruncateForWire"/>) so a long failure reason cannot 400 the
+    /// whole ack.</para>
+    /// <para>Idempotent per (printerId, ackRev): the response carries
+    /// <c>idempotentReplay</c> (duplicate absorbed) and, for a stale
+    /// out-of-order ack, <c>skipped:true</c> + <c>reason</c> (the acknowledged
+    /// revision never regresses).</para>
+    /// </summary>
+    public async Task<ConfigAckResult> ReportConfigAckAsync(
+        string printerId, int ackRev, bool applied, string? error = null, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        if (string.IsNullOrWhiteSpace(printerId))
+            throw new ArgumentException("printerId is required", nameof(printerId));
+        if (ackRev < 1)
+            throw new ArgumentOutOfRangeException(nameof(ackRev),
+                $"ackRev must be >= 1 (the SaaS zod enforces a positive revision; got {ackRev}).");
+        if (applied && !string.IsNullOrWhiteSpace(error))
+            throw new ArgumentException(
+                "error must be omitted when applied is true (the SaaS zod rejects a success ack carrying an error).", nameof(error));
+        if (!applied && string.IsNullOrWhiteSpace(error))
+            throw new ArgumentException(
+                "error is required when applied is false (the SaaS zod rejects a failure ack without a reason).", nameof(error));
+        if (error is { Length: > 1000 })
+            error = error[..1000];
+
+        var url = ApiUrl("agents/config/ack");
+        var body = new ConfigAckRequestDto
+        {
+            PrinterId = printerId,
+            AckRev = ackRev,
+            Applied = applied,
+            Error = error,
+        };
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            // JsonWrite omits the null `error` (a literal "error":null fails
+            // the SaaS zod's applied/error mutual-exclusion refine).
+            Content = JsonContent.Create(body, mediaType: null, options: JsonWrite),
+        };
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            throw await DeviceTokenRejectedAsync(resp, ct, "config ack");
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<ConfigAckResponseDto>>(Json, ct)
+            ?? throw new InvalidOperationException("Empty config-ack response");
+        var dto = envelope.Data;
+        return new ConfigAckResult(
+            PrinterId: dto?.PrinterId,
+            AckRev: dto?.AckRev ?? ackRev,
+            Applied: dto?.Applied ?? applied,
+            ConfigAckRev: dto?.ConfigAckRev,
+            DesiredConfigRev: dto?.DesiredConfigRev,
+            Error: dto?.Error,
+            IdempotentReplay: dto?.IdempotentReplay ?? false,
+            Skipped: dto?.Skipped,
+            Reason: dto?.Reason);
+    }
+
+    /// <summary>Wire DTO for the POST /api/v1/agents/config/ack request body (contract v1.3, Phase C.2).</summary>
+    private sealed class ConfigAckRequestDto
+    {
+        [JsonPropertyName("printerId")]
+        public required string PrinterId { get; init; }
+
+        /// <summary>The desiredConfigRev the device is acknowledging (≥1).</summary>
+        [JsonPropertyName("ackRev")]
+        public required int AckRev { get; init; }
+
+        /// <summary>true = applied locally; false = application FAILED (error required).</summary>
+        [JsonPropertyName("applied")]
+        public required bool Applied { get; init; }
+
+        /// <summary>Why the application failed — required when applied:false, forbidden when applied:true (omitted when null via JsonWrite).</summary>
+        [JsonPropertyName("error")]
+        public string? Error { get; init; }
+    }
+
+    /// <summary>Wire DTO for the data field of the config-ack response (contract v1.3, Phase C.2).</summary>
+    private sealed class ConfigAckResponseDto
+    {
+        [JsonPropertyName("printerId")]
+        public string? PrinterId { get; init; }
+
+        [JsonPropertyName("ackRev")]
+        public int AckRev { get; init; }
+
+        [JsonPropertyName("applied")]
+        public bool Applied { get; init; }
+
+        /// <summary>The printer's acknowledged revision after this ack (null when the printer was never acked and this ack failed).</summary>
+        [JsonPropertyName("configAckRev")]
+        public int? ConfigAckRev { get; init; }
+
+        [JsonPropertyName("desiredConfigRev")]
+        public int? DesiredConfigRev { get; init; }
+
+        [JsonPropertyName("error")]
+        public string? Error { get; init; }
+
+        [JsonPropertyName("idempotentReplay")]
+        public bool IdempotentReplay { get; init; }
+
+        [JsonPropertyName("skipped")]
+        public bool? Skipped { get; init; }
+
+        [JsonPropertyName("reason")]
+        public string? Reason { get; init; }
+    }
+
+    /// <summary>
     /// Restore the saved device token from the DPAPI-encrypted file. Called
     /// by App startup to resume a previous session without re-pairing.
     /// </summary>

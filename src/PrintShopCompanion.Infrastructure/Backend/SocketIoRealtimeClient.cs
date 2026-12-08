@@ -24,11 +24,17 @@ using SocketIOClient;
 /// <c>auth-ok</c> (joined to room <c>shop:&lt;shopId&gt;</c>) or
 /// <c>auth-error</c> (invalid/expired JWT — must refresh and reconnect).</para>
 ///
-/// <para><b>Events to listen for (per integration guide section 4.4):</b>
-/// <c>job.dispatch</c>, <c>order.paid</c>, <c>order.ready</c>,
-/// <c>job.printing</c>, <c>job.completed</c>, <c>agent.revoked</c>,
-/// <c>sync.pushed</c>. PrintEXE should NOT emit any custom events (other
-/// than the initial <c>auth</c>) — all communication is via REST.</para>
+/// <para><b>Events to listen for (contract v1.3 — full catalog):</b> the
+/// client subscribes to the original 8 (auth handshake, job.dispatch,
+/// agent/device revocation, device.command.issued, device.kicked,
+/// sync.pushed) plus the 21 v1.3 additions: the job.* lifecycle events, the
+/// order:* family (NOTE: <c>order:new</c> uses a colon), agent.heartbeat,
+/// delivery.received, the device config events and the queue-v2 envelope
+/// family (see <c>SubscribedServerEvents</c> for the authoritative list).
+/// PrintEXE should NOT emit any custom events (other than the initial
+/// <c>auth</c>) — all communication is via REST, and the v1.3 subscriptions
+/// are notification-only: consumers refetch authoritative state via REST
+/// rather than trusting event payloads.</para>
 /// </summary>
 public sealed class SocketIoRealtimeClient : IDisposable
 {
@@ -69,6 +75,103 @@ public sealed class SocketIoRealtimeClient : IDisposable
     /// for the next poll tick) to fetch the command + execute it.
     /// </summary>
     public event Action<string?>? CommandIssued;
+
+    // ─── Contract v1.3 event surface (additive, notification-only) ──────────
+    // Design: small, payload-light events. Handlers refetch authoritative
+    // state via REST instead of trusting event payloads — the same
+    // notification-not-record discipline as device.command.issued above.
+
+    /// <summary>
+    /// Contract v1.3 — raised for the queue-v2 envelope family
+    /// (<c>queue.updated</c>, <c>task.claimed</c>, <c>task.released</c>,
+    /// <c>task.priority.changed</c>, <c>task.held</c>, <c>task.status</c>,
+    /// <c>printer.status</c>, <c>agent.status</c>) with the envelope's
+    /// <c>queueVersion</c> (0 when the server omits it). Handlers refetch the
+    /// queue snapshot when they see a version gap.
+    /// </summary>
+    public event Action<long>? QueueChanged;
+
+    /// <summary>
+    /// Contract v1.3 — raised for <c>job.printing</c> / <c>job.completed</c> /
+    /// <c>job.failed</c> / <c>job.needs_review</c> with the affected jobId.
+    /// </summary>
+    public event Action<string>? JobStatusChanged;
+
+    /// <summary>
+    /// Contract v1.3 — raised for <c>order:new</c> / <c>order.paid</c> /
+    /// <c>order.ready</c> / <c>order.cancelled</c> with the affected orderId.
+    /// </summary>
+    public event Action<string>? OrderChanged;
+
+    /// <summary>Contract v1.3 — the server acknowledged our heartbeat.</summary>
+    public event Action? AgentHeartbeat;
+
+    /// <summary>Contract v1.3 — the backend confirmed receipt of a delivery.</summary>
+    public event Action? DeliveryReceived;
+
+    /// <summary>
+    /// Contract v1.3 — raised for <c>device.disabled</c> / <c>device.enabled</c>
+    /// / <c>device.token_rotated</c> with the server event name, only when the
+    /// payload's <c>agentId</c> is ours (same <see cref="IsUs"/> guard as
+    /// <c>device.command.issued</c>). NOTE: <see cref="DeviceDisabled"/> is NOT
+    /// raised from this path — it stays driven by the auth-error / REST-403
+    /// rejection paths; subscribe here for config-driven refreshes. A rotated
+    /// device token is picked up on the next credential restore (no hot-swap).
+    /// </summary>
+    public event Action<string>? DeviceConfigChanged;
+
+    /// <summary>
+    /// Contract v1.3 — the FULL server-event catalog this client subscribes
+    /// to: the 27 events the SaaS realtime service can emit at a paired agent
+    /// (docs/contracts/companion-v1.schema.json <c>socketEvents.server</c>),
+    /// plus the two auth-handshake responses (<c>auth-ok</c> /
+    /// <c>auth-error</c>). Internal-static so Infrastructure.Tests can assert
+    /// set-equality with the authoritative contract list — a CI drift
+    /// tripwire: a name missing here means a server event arrives and is
+    /// silently ignored by SocketIOClient.
+    ///
+    /// <para>NOTE: <c>order:new</c> uses a COLON, not a dot — the contract
+    /// spelling; Socket.IO event names are exact-match.</para>
+    /// </summary>
+    internal static readonly IReadOnlyList<string> SubscribedServerEvents = new[]
+    {
+        // auth handshake (client protocol, not a SaaS emission)
+        "auth-ok",
+        "auth-error",
+        // job lifecycle
+        "job.dispatch",
+        "job.printing",
+        "job.completed",
+        "job.failed",
+        "job.needs_review",
+        // order family
+        "order:new",
+        "order.paid",
+        "order.ready",
+        "order.cancelled",
+        // agent + delivery
+        "agent.heartbeat",
+        "agent.revoked",
+        "delivery.received",
+        // device lifecycle
+        "device.command.issued",
+        "device.revoked",
+        "device.disabled",
+        "device.enabled",
+        "device.token_rotated",
+        "device.kicked",
+        // sync
+        "sync.pushed",
+        // queue-v2 envelope family
+        "queue.updated",
+        "task.claimed",
+        "task.released",
+        "task.priority.changed",
+        "task.held",
+        "task.status",
+        "printer.status",
+        "agent.status",
+    };
 
     public bool IsConnected => _socket.Connected;
 
@@ -271,6 +374,12 @@ public sealed class SocketIoRealtimeClient : IDisposable
             }
             catch { }
         });
+
+        // Contract v1.3 — the remaining 21 catalog events. The 8 handlers
+        // above keep their original semantics untouched; everything below is
+        // additive and notification-only. See SubscribedServerEvents for the
+        // authoritative list and SocketEventCatalogTests for the CI tripwire.
+        SubscribeToCatalogEvents();
     }
 
     public async Task StartAsync(CancellationToken ct = default)
@@ -393,7 +502,177 @@ public sealed class SocketIoRealtimeClient : IDisposable
         payloadAgentId == _backend.ServerAgentId ||
         payloadAgentId == ThisApp.DeviceId.ToString("N");
 
+    /// <summary>
+    /// Contract v1.3 — subscriptions for the 21 server events beyond the
+    /// original 8 (see <see cref="SubscribedServerEvents"/>). Grouped here to
+    /// keep the constructor readable. Every handler is DEFENSIVE: payload
+    /// parsing AND event invocation are wrapped in try/catch (a throwing
+    /// handler can tear down the Socket.IO connection) and log a short
+    /// prefixed line before raising the matching CLR event.
+    /// </summary>
+    private void SubscribeToCatalogEvents()
+    {
+        // Job lifecycle — the backend moved a job we may be tracking.
+        _socket.On("job.printing", ev => HandleJobStatusChanged("job.printing", ev));
+        _socket.On("job.completed", ev => HandleJobStatusChanged("job.completed", ev));
+        _socket.On("job.failed", ev => HandleJobStatusChanged("job.failed", ev));
+        _socket.On("job.needs_review", ev => HandleJobStatusChanged("job.needs_review", ev));
+
+        // Order family — NOTE: `order:new` uses a COLON, not a dot (contract
+        // v1.3 spelling; Socket.IO event names are exact-match).
+        _socket.On("order:new", ev => HandleOrderChanged("order:new", ev));
+        _socket.On("order.paid", ev => HandleOrderChanged("order.paid", ev));
+        _socket.On("order.ready", ev => HandleOrderChanged("order.ready", ev));
+        _socket.On("order.cancelled", ev => HandleOrderChanged("order.cancelled", ev));
+
+        // agent.heartbeat — the server acked our heartbeat (high-frequency:
+        // Debug level to keep the log quiet).
+        _socket.On("agent.heartbeat", ev =>
+        {
+            try
+            {
+                _logger.LogDebug("Socket.IO agent.heartbeat — server acknowledged our heartbeat");
+                AgentHeartbeat?.Invoke();
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "agent.heartbeat handler failed"); }
+        });
+
+        // delivery.received — the backend confirmed receipt of a transfer
+        // (the delivery state machine's `received` gate).
+        _socket.On("delivery.received", ev =>
+        {
+            try
+            {
+                _logger.LogInformation("Socket.IO delivery.received — backend confirmed a delivery");
+                DeliveryReceived?.Invoke();
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "delivery.received handler failed"); }
+        });
+
+        // Device config family — payloads carry {agentId}; only react when
+        // it's us (same guard as device.command.issued above).
+        _socket.On("device.disabled", ev => HandleDeviceConfigChanged("device.disabled", ev));
+        _socket.On("device.enabled", ev => HandleDeviceConfigChanged("device.enabled", ev));
+        _socket.On("device.token_rotated", ev => HandleDeviceConfigChanged("device.token_rotated", ev));
+
+        // Queue-v2 envelope family — all eight share one envelope
+        // { shopId, queueVersion, event, payload, ts }.
+        _socket.On("queue.updated", ev => HandleQueueV2("queue.updated", ev));
+        _socket.On("task.claimed", ev => HandleQueueV2("task.claimed", ev));
+        _socket.On("task.released", ev => HandleQueueV2("task.released", ev));
+        _socket.On("task.priority.changed", ev => HandleQueueV2("task.priority.changed", ev));
+        _socket.On("task.held", ev => HandleQueueV2("task.held", ev));
+        _socket.On("task.status", ev => HandleQueueV2("task.status", ev));
+        _socket.On("printer.status", ev => HandleQueueV2("printer.status", ev));
+        _socket.On("agent.status", ev => HandleQueueV2("agent.status", ev));
+    }
+
+    /// <summary>
+    /// Contract v1.3 — shared handler for job.printing / job.completed /
+    /// job.failed / job.needs_review. The payload is <c>{jobId}</c> (the
+    /// contract also allows extra fields, e.g. fileId/error — ignored); the
+    /// nested <c>{job:{id}}</c> shape is tolerated defensively. Raises
+    /// <see cref="JobStatusChanged"/> with the jobId; a payload carrying no
+    /// id is logged at Debug and ignored.
+    /// </summary>
+    private void HandleJobStatusChanged(string eventName, SocketIOResponse ev)
+    {
+        try
+        {
+            var jobId = ev.GetValue<JobStatusEventPayload>()?.ResolveJobId();
+            if (string.IsNullOrEmpty(jobId))
+            {
+                _logger.LogDebug("Socket.IO {Event} — payload carried no jobId, ignoring", eventName);
+                return;
+            }
+            _logger.LogInformation("Socket.IO {Event} — job {JobId}", eventName, jobId);
+            JobStatusChanged?.Invoke(jobId);
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "{Event} handler failed", eventName); }
+    }
+
+    /// <summary>
+    /// Contract v1.3 — shared handler for order:new / order.paid /
+    /// order.ready / order.cancelled. Payloads carry <c>orderId</c> (or the
+    /// nested <c>{order:{id}}</c> shape — tolerated defensively). Raises
+    /// <see cref="OrderChanged"/> with the orderId.
+    /// </summary>
+    private void HandleOrderChanged(string eventName, SocketIOResponse ev)
+    {
+        try
+        {
+            var orderId = ev.GetValue<OrderEventPayload>()?.ResolveOrderId();
+            if (string.IsNullOrEmpty(orderId))
+            {
+                _logger.LogDebug("Socket.IO {Event} — payload carried no orderId, ignoring", eventName);
+                return;
+            }
+            _logger.LogInformation("Socket.IO {Event} — order {OrderId}", eventName, orderId);
+            OrderChanged?.Invoke(orderId);
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "{Event} handler failed", eventName); }
+    }
+
+    /// <summary>
+    /// Contract v1.3 — shared handler for device.disabled / device.enabled /
+    /// device.token_rotated. The payload carries <c>{agentId}</c>; only reacts
+    /// when it is us (<see cref="IsUs"/>). Raises
+    /// <see cref="DeviceConfigChanged"/> with the server event name.
+    /// Deliberately does NOT raise <see cref="DeviceDisabled"/> (that stays
+    /// driven by the auth-error / REST-403 rejection paths), and for
+    /// token_rotated the rotated token is picked up on the next credential
+    /// restore — no hot-swap (an in-flight swap risks racing the server's
+    /// own propagation of the rotated token).
+    /// </summary>
+    private void HandleDeviceConfigChanged(string eventName, SocketIOResponse ev)
+    {
+        try
+        {
+            var payload = ev.GetValue<DeviceConfigEventPayload>();
+            if (!IsUs(payload?.AgentId))
+            {
+                _logger.LogDebug("Socket.IO {Event} — different agent ({AgentId}), ignoring",
+                    eventName, payload?.AgentId);
+                return;
+            }
+            _logger.LogInformation("Socket.IO {Event} — this device's server-side config changed", eventName);
+            if (eventName == "device.token_rotated")
+                _logger.LogInformation("Rotated device token will be picked up on the next credential restore (no hot-swap)");
+            DeviceConfigChanged?.Invoke(eventName);
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "{Event} handler failed", eventName); }
+    }
+
+    /// <summary>
+    /// Contract v1.3 — shared handler for the queue-v2 envelope family
+    /// (queue.updated, task.claimed, task.released, task.priority.changed,
+    /// task.held, task.status, printer.status, agent.status). All eight share
+    /// the envelope <c>{ shopId, queueVersion, event, payload, ts }</c>; we
+    /// surface the <c>queueVersion</c> via <see cref="QueueChanged"/> (0 when
+    /// the server omits it) and let handlers refetch the queue snapshot when
+    /// they see a version gap. The per-event payload stays opaque here — no
+    /// consumer needs it yet (notification-only discipline).
+    /// </summary>
+    private void HandleQueueV2(string eventName, SocketIOResponse ev)
+    {
+        try
+        {
+            var envelope = ev.GetValue<QueueV2Envelope>();
+            var version = envelope?.Version ?? 0;
+            _logger.LogDebug("Socket.IO {Event} (queue-v2) — queueVersion={QueueVersion}", eventName, version);
+            QueueChanged?.Invoke(version);
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "{Event} handler failed", eventName); }
+    }
+
     // internal static for Infrastructure.Tests regression coverage (Phase 11).
+    // B-1 fix (contract v1.2 parity): mirrors HttpPrintShopBackend.MapToRecord —
+    // the v1.2 task-aware fields (task, taskDownloadUrl, taskPdfSha256) are
+    // honored: task settings are the TRUTH for planner-built tasks, the imposed
+    // task PDF is the download target when present, and the checksum target
+    // switches to taskPdfSha256 (pdfSha256 hashes the ORIGINAL bytes and would
+    // never match the imposed task PDF). The socket path previously ignored
+    // all three and diverged from the HTTP poll path.
     internal static PrintJobRecord MapDtoToRecord(PrintJobDto dto, string? knownShopId, string? knownDeviceId) => new()
     {
         JobId = dto.JobId,
@@ -403,16 +682,24 @@ public sealed class SocketIoRealtimeClient : IDisposable
         DeviceId = knownDeviceId ?? "",
         Title = dto.Filename,
         PrinterName = null,
-        Copies = dto.Copies,
-        PageRange = dto.PageRange,
-        PaperSize = dto.PaperSize,
-        Color = dto.ColorMode == "color",
-        Duplex = dto.Duplex,
-        PdfUrl = Uri.TryCreate(dto.DownloadUrl, UriKind.Absolute, out var u) ? u : null,
+        // Contract v1.2: task-level settings are the TRUTH for planner-built
+        // tasks; the file-level fields are the legacy fallback.
+        Copies = dto.Task?.Copies ?? dto.Copies,
+        PageRange = dto.Task?.PageRange ?? dto.PageRange,
+        PaperSize = dto.Task?.PaperSize ?? dto.PaperSize,
+        ColorMode = dto.Task?.ColorMode ?? dto.ColorMode,
+        Color = (dto.Task?.ColorMode ?? dto.ColorMode) == "color",
+        Duplex = dto.Task?.Duplex ?? dto.Duplex,
+        // Prefer the imposed task PDF (duplex/n-up already applied) when
+        // present; the original downloadUrl + its sha256 are the legacy fallback.
+        PdfUrl = Uri.TryCreate(dto.TaskDownloadUrl ?? dto.DownloadUrl, UriKind.Absolute, out var u) ? u : null,
         // Phase 11: carry the backend's expected SHA-256 (was hardcoded null,
         // which disabled download verification for every socket-dispatched
-        // job; the HTTP poll path already mapped it).
-        PdfSha256 = dto.PdfSha256,
+        // job; the HTTP poll path already mapped it). B-1: the integrity gate
+        // verifies the bytes we actually download — the task PDF's own hash
+        // when using taskDownloadUrl (the original's pdfSha256 would never
+        // match the imposed bytes), else the original's.
+        PdfSha256 = dto.TaskDownloadUrl is null ? dto.PdfSha256 : dto.TaskPdfSha256,
         Status = JobStatus.Pending,
         AttemptCount = 0,
         CreatedAt = DateTimeOffset.UtcNow,
@@ -471,6 +758,89 @@ internal sealed class ServerKickPayload
 {
     [System.Text.Json.Serialization.JsonPropertyName("reason")]
     public string? Reason { get; set; }
+}
+
+/// <summary>
+/// Contract v1.3 — payload for the device-config events
+/// (<c>device.disabled</c> / <c>device.enabled</c> / <c>device.token_rotated</c>):
+/// <c>{agentId}</c>. Only events whose agentId is ours (IsUs) are surfaced.
+/// </summary>
+internal sealed class DeviceConfigEventPayload
+{
+    [System.Text.Json.Serialization.JsonPropertyName("agentId")]
+    public string? AgentId { get; set; }
+}
+
+/// <summary>
+/// Contract v1.3 — defensive payload for the job lifecycle events
+/// (<c>job.printing</c> / <c>job.completed</c> / <c>job.failed</c> /
+/// <c>job.needs_review</c>). The contract sends <c>{jobId}</c> (plus extra
+/// fields like fileId/error which are ignored); the nested <c>{job:{id}}</c>
+/// shape is tolerated so a server-side envelope tweak degrades to a Debug
+/// log, never a thrown exception from a socket handler.
+/// </summary>
+internal sealed class JobStatusEventPayload
+{
+    [System.Text.Json.Serialization.JsonPropertyName("jobId")]
+    public string? JobId { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("job")]
+    public NestedIdPayload? Job { get; set; }
+
+    /// <summary>The jobId from whichever shape the server sent; null when neither carries one.</summary>
+    public string? ResolveJobId() => string.IsNullOrEmpty(JobId) ? Job?.Id : JobId;
+}
+
+/// <summary>
+/// Contract v1.3 — defensive payload for the order events (<c>order:new</c> /
+/// <c>order.paid</c> / <c>order.ready</c> / <c>order.cancelled</c>):
+/// <c>{orderId}</c> or the nested <c>{order:{id}}</c> shape.
+/// </summary>
+internal sealed class OrderEventPayload
+{
+    [System.Text.Json.Serialization.JsonPropertyName("orderId")]
+    public string? OrderId { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("order")]
+    public NestedIdPayload? Order { get; set; }
+
+    /// <summary>The orderId from whichever shape the server sent; null when neither carries one.</summary>
+    public string? ResolveOrderId() => string.IsNullOrEmpty(OrderId) ? Order?.Id : OrderId;
+}
+
+/// <summary>Contract v1.3 — the <c>{id}</c> nested inside <c>{job:{id}}</c> / <c>{order:{id}}</c> payload shapes.</summary>
+internal sealed class NestedIdPayload
+{
+    [System.Text.Json.Serialization.JsonPropertyName("id")]
+    public string? Id { get; set; }
+}
+
+/// <summary>
+/// Contract v1.3 — the shared wire envelope of the queue-v2 event family
+/// (<c>queue.updated</c>, <c>task.claimed</c>, <c>task.released</c>,
+/// <c>task.priority.changed</c>, <c>task.held</c>, <c>task.status</c>,
+/// <c>printer.status</c>, <c>agent.status</c>):
+/// <c>{ shopId, queueVersion, event, payload, ts }</c>. The per-event
+/// <c>payload</c> is deliberately left unmapped (opaque) — consumers refetch
+/// the queue snapshot via REST (notification-only discipline).
+/// </summary>
+internal sealed class QueueV2Envelope
+{
+    [System.Text.Json.Serialization.JsonPropertyName("shopId")]
+    public string? ShopId { get; set; }
+
+    /// <summary>Monotonic queue revision. Null when the server omits it — use <see cref="Version"/> (0 then).</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("queueVersion")]
+    public long? QueueVersion { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("event")]
+    public string? Event { get; set; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("ts")]
+    public string? Ts { get; set; }
+
+    /// <summary>The effective queue version: <see cref="QueueVersion"/> when present, else 0.</summary>
+    public long Version => QueueVersion ?? 0;
 }
 
 /// <summary>

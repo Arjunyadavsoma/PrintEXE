@@ -475,6 +475,136 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
         return Task.CompletedTask;
     }
 
+    // ── Cloud queue (operator console) ─────────────────────────────
+
+    public async Task<CloudQueueSnapshot> GetCloudQueueAsync(CancellationToken ct = default)
+    {
+        var resp = await SendAuthedAsync(HttpMethod.Get, "shop/queue", ct);
+        var dto = await ReadEnvelopeAsync<CloudQueueEnvelopeDto>(resp, ct);
+        var tasks = dto.Tasks ?? new List<CloudQueueTaskDto>();
+        return new CloudQueueSnapshot(tasks.Select(MapCloudQueueTask).ToList(), dto.Count);
+    }
+
+    public async Task<QueueActionResult> QueueActionAsync(string taskId, QueueAction action, int? priority = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+            throw new ArgumentException("Task id cannot be empty", nameof(taskId));
+        // The route's zod schema is a discriminated union: `priority` is
+        // REQUIRED for action=="priority" (0 or 10) and NOT accepted for the
+        // other verbs — the body omits it unless action==Priority, and a
+        // Priority action without a value is rejected locally (the server
+        // would 400 VALIDATION_ERROR).
+        if (action == QueueAction.Priority && priority is null)
+            throw new ArgumentException("priority (0 or 10) is required when the action is Priority", nameof(priority));
+        object body = action == QueueAction.Priority
+            ? new { action = action.ToWire(), priority }
+            : new { action = action.ToWire() };
+        var resp = await SendAuthedAsync(HttpMethod.Post, $"shop/queue/{Uri.EscapeDataString(taskId)}/action", ct, body);
+        var dto = await ReadEnvelopeAsync<QueueActionResponseDto>(resp, ct);
+        return new QueueActionResult(dto.Action, dto.TaskId, dto.Done);
+    }
+
+    public async Task ReorderQueueAsync(string taskId, string? beforeId = null, string? afterId = null, bool toTop = false, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(taskId))
+            throw new ArgumentException("Task id cannot be empty", nameof(taskId));
+        // The zod refine requires at least one anchor (beforeId/afterId/toTop);
+        // a body with none fails 400 server-side — reject locally instead of
+        // paying a round-trip for a guaranteed validation error.
+        if (beforeId is null && afterId is null && !toTop)
+            throw new ArgumentException("Specify at least one of beforeId, afterId or toTop", nameof(beforeId));
+        // beforeId/afterId are .optional() but NOT .nullable() — literal nulls
+        // fail validation, so OMIT them (JsonOmitNulls; see agents/register).
+        var resp = await SendAuthedAsync(HttpMethod.Post, "shop/queue/reorder", ct, new { taskId, beforeId, afterId, toTop }, JsonOmitNulls);
+        await ReadEnvelopeAsync<QueueReorderResponseDto>(resp, ct);
+    }
+
+    public async Task<JobResolution> ResolveJobAsync(string jobId, string outcome, string? note = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(jobId))
+            throw new ArgumentException("Job id cannot be empty", nameof(jobId));
+        if (outcome is not ("completed" or "failed"))
+            throw new ArgumentException("outcome must be \"completed\" or \"failed\"", nameof(outcome));
+        // note is .max(300).optional() — omit rather than send null (the zod
+        // field is optional-not-nullable; a literal null is a 400).
+        var resp = await SendAuthedAsync(HttpMethod.Post, $"shops/me/jobs/{Uri.EscapeDataString(jobId)}/resolve", ct, new { outcome, note }, JsonOmitNulls);
+        try
+        {
+            var dto = await ReadEnvelopeAsync<JobResolutionResponseDto>(resp, ct);
+            return new JobResolution(dto.JobId, dto.Status, dto.ResolvedBy, dto.ResolvedAt, dto.Message);
+        }
+        catch (PrintShopApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict
+            && ex.ErrorCode == JobNotInReviewException.Code)
+        {
+            // 409 JOB_NOT_IN_NEEDS_REVIEW: the job left needs_review/uncertain
+            // between the console refresh and the resolve tap (another
+            // operator, a terminal agent report, or the stale-recovery
+            // worker). Typed so the UI shows "This job is no longer waiting
+            // for review" + refreshes instead of a generic failure banner.
+            throw new JobNotInReviewException(ex.Message, ex);
+        }
+    }
+
+    public async Task<ShopJobsSnapshot> ListJobsAsync(string? status = null, CancellationToken ct = default)
+    {
+        var q = status is { } s ? $"?status={Uri.EscapeDataString(s)}" : "";
+        var resp = await SendAuthedAsync(HttpMethod.Get, $"shops/me/jobs{q}", ct);
+        var dto = await ReadEnvelopeAsync<ShopJobsEnvelopeDto>(resp, ct);
+        var jobs = dto.Jobs ?? new List<ShopJobDto>();
+        return new ShopJobsSnapshot(jobs.Select(MapShopJob).ToList(), dto.Count);
+    }
+
+    // ── Device fleet (shops/me/devices routes) ─────────────────────
+
+    public async Task<DeviceFleet> ListDevicesDetailedAsync(CancellationToken ct = default)
+    {
+        var resp = await SendAuthedAsync(HttpMethod.Get, "shops/me/devices", ct);
+        var dto = await ReadEnvelopeAsync<DeviceFleetEnvelopeDto>(resp, ct);
+        var devices = dto.Devices ?? new List<DeviceDto>();
+        return new DeviceFleet(devices.Select(MapFleetDevice).ToList());
+    }
+
+    public async Task<DeviceDetail> GetDeviceDetailAsync(string deviceId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new ArgumentException("Device id cannot be empty", nameof(deviceId));
+        var resp = await SendAuthedAsync(HttpMethod.Get, $"shops/me/devices/{Uri.EscapeDataString(deviceId)}", ct);
+        var dto = await ReadEnvelopeAsync<DeviceDetailEnvelopeDto>(resp, ct);
+        return MapDeviceDetail(dto);
+    }
+
+    public async Task<FleetDevice> RenameDeviceAsync(string deviceId, string name, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new ArgumentException("Device id cannot be empty", nameof(deviceId));
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Device name cannot be empty", nameof(name));
+        // The PATCH zod schema is { name?, isEnabled? }.refine(at-least-one):
+        // rename sends ONLY the name — the isEnabled half of the same route
+        // is SetDeviceEnabledAsync (the two never mix on this client).
+        var resp = await SendAuthedAsync(HttpMethod.Patch, $"shops/me/devices/{Uri.EscapeDataString(deviceId)}", ct, new { name });
+        var dto = await ReadEnvelopeAsync<DeviceDto>(resp, ct);
+        return MapFleetDevice(dto);
+    }
+
+    public async Task<DeviceRevocation> RevokeDeviceByIdAsync(string deviceId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new ArgumentException("Device id cannot be empty", nameof(deviceId));
+        var resp = await SendAuthedAsync(HttpMethod.Delete, $"shops/me/devices/{Uri.EscapeDataString(deviceId)}", ct);
+        var dto = await ReadEnvelopeAsync<DeviceRevokeResponseDto>(resp, ct);
+        return new DeviceRevocation(dto.Id, dto.Name, dto.Revoked, dto.CancelledJobs, dto.Message);
+    }
+
+    public async Task<DeviceTokenRotation> RotateDeviceTokenAsync(string deviceId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new ArgumentException("Device id cannot be empty", nameof(deviceId));
+        var resp = await SendAuthedAsync(HttpMethod.Post, $"shops/me/devices/{Uri.EscapeDataString(deviceId)}/rotate-token", ct);
+        var dto = await ReadEnvelopeAsync<DeviceRotateTokenResponseDto>(resp, ct);
+        return new DeviceTokenRotation(dto.Id, dto.Name, dto.DeviceToken, dto.Warning, dto.RotatedAt);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────
 
     private async Task<HttpResponseMessage> SendAuthedAsync(HttpMethod method, string relative, CancellationToken ct, object? body = null, JsonSerializerOptions? serializerOptions = null)
@@ -642,6 +772,117 @@ public sealed class HttpShopBackend : IShopBackend, IDisposable
         ByStatus = d.ByStatus.ToDictionary(
             kv => OrderStatusExtensions.ParseWire(kv.Key),
             kv => kv.Value)
+    };
+
+    private static CloudQueueTask MapCloudQueueTask(CloudQueueTaskDto d) => new()
+    {
+        Id = d.Id,
+        OrderId = d.OrderId,
+        FileId = d.FileId,
+        Status = d.Status,
+        Priority = d.Priority,
+        Position = d.Position,
+        IsHeld = d.IsHeld,
+        ExecutorMode = d.ExecutorMode,
+        ClaimedByAgentId = d.ClaimedByAgentId,
+        Kind = d.Kind,
+        Copies = d.Copies,
+        ColorMode = d.ColorMode,
+        SetLabel = d.SetLabel,
+        PrinterId = d.PrinterId,
+        Version = d.Version,
+        LastExecutorKind = d.LastExecutorKind,
+        ExecutorLabel = d.ExecutorLabel,
+        CreatedAt = d.CreatedAt,
+    };
+
+    private static ShopJobSummary MapShopJob(ShopJobDto d) => new()
+    {
+        JobId = d.JobId,
+        FileId = d.FileId,
+        FileName = d.FileName,
+        Status = d.Status,
+        Attempts = d.Attempts,
+        LastError = d.LastError,
+        StartedAt = d.StartedAt,
+        CompletedAt = d.CompletedAt,
+        CreatedAt = d.CreatedAt,
+        QueuedAt = d.QueuedAt,
+        DeviceId = d.DeviceId,
+        DeviceName = d.DeviceName,
+        DevicePrinterName = d.DevicePrinterName,
+    };
+
+    private static FleetDevice MapFleetDevice(DeviceDto d) => new()
+    {
+        Id = d.Id,
+        Name = d.Name,
+        IsOnline = d.IsOnline,
+        IsEnabled = d.IsEnabled,
+        LastSeenAt = d.LastSeenAt,
+        PrinterName = d.PrinterName,
+        Version = d.Version,
+        Os = d.Os,
+        CreatedAt = d.CreatedAt,
+    };
+
+    private static DeviceDetail MapDeviceDetail(DeviceDetailEnvelopeDto e) => new()
+    {
+        Id = e.Device.Id,
+        Name = e.Device.Name,
+        IsOnline = e.Device.IsOnline,
+        IsEnabled = e.Device.IsEnabled,
+        LastSeenAt = e.Device.LastSeenAt,
+        PrinterName = e.Device.PrinterName,
+        Version = e.Device.Version,
+        Os = e.Device.Os,
+        CreatedAt = e.Device.CreatedAt,
+        Health = e.Device.Health,
+        Kind = e.Device.Kind,
+        Platform = e.Device.Platform,
+        AppVersion = e.Device.AppVersion,
+        Capabilities = e.Device.Capabilities,
+        AgentName = e.Device.AgentName,
+        UpdatedAt = e.Device.UpdatedAt,
+        Printers = e.Printers.Select(MapDevicePrinter).ToList(),
+        ActiveTasks = e.ActiveTasks.Select(MapDeviceActiveTask).ToList(),
+        Commands = e.Commands.Select(MapDeviceCommand).ToList(),
+    };
+
+    private static DevicePrinter MapDevicePrinter(DevicePrinterDto d) => new()
+    {
+        Id = d.Id,
+        SystemName = d.SystemName,
+        DisplayName = d.DisplayName,
+        SupportsColor = d.SupportsColor,
+        SupportsDuplex = d.SupportsDuplex,
+        PaperSizes = d.PaperSizes,
+        Status = d.Status,
+        Enabled = d.Enabled,
+        LastSeenAt = d.LastSeenAt,
+    };
+
+    private static DeviceActiveTask MapDeviceActiveTask(DeviceActiveTaskDto d) => new()
+    {
+        Id = d.Id,
+        Status = d.Status,
+        ClaimLeaseExpiresAt = d.ClaimLeaseExpiresAt,
+        Version = d.Version,
+        UpdatedAt = d.UpdatedAt,
+    };
+
+    private static DeviceCommand MapDeviceCommand(DeviceCommandDto d) => new()
+    {
+        Id = d.Id,
+        CommandType = d.CommandType,
+        Status = d.Status,
+        Payload = d.Payload,
+        Result = d.Result,
+        InitiatedBy = d.InitiatedBy,
+        ExpiresAt = d.ExpiresAt,
+        DeliveredAt = d.DeliveredAt,
+        ExecutedAt = d.ExecutedAt,
+        CreatedAt = d.CreatedAt,
     };
 
     public void Dispose() => _http.Dispose();
