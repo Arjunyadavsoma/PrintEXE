@@ -916,6 +916,36 @@ public sealed class HttpPrintShopBackend : IPrintShopBackend, IDisposable
     }
 
     /// <summary>
+    /// POST /api/v1/agents/jobs/{id}/lease/renew — extend the 60s claim lease
+    /// while this device is actively printing a job (item H). Same device-token
+    /// auth + envelope shape as the other agent routes; the route reads no
+    /// request body. <c>stale:true</c> responses are benign no-ops (the job's
+    /// state moved on or a newer write won the version race) — see
+    /// <see cref="LeaseRenewalResult"/>.
+    /// </summary>
+    public async Task<LeaseRenewalResult> RenewJobLeaseAsync(string jobId, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        var url = ApiUrl($"agents/jobs/{jobId}/lease/renew");
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        AddAuth(req);
+        using var resp = await _http.SendAsync(req, ct);
+        await EnsureNotDisabledAsync(resp, ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            throw await DeviceTokenRejectedAsync(resp, ct);
+        await EnsureNotBackendMisconfiguredAsync(resp, ct);
+        resp.EnsureSuccessStatusCode();
+
+        var envelope = await resp.Content.ReadFromJsonAsync<ApiEnvelope<LeaseRenewResponseDto>>(Json, ct)
+            ?? throw new InvalidOperationException("Empty lease-renew response");
+        var dto = envelope.Data;
+        return new LeaseRenewalResult(
+            LeaseExpiresAt: dto?.LeaseExpiresAt,
+            Stale: dto?.Stale ?? false,
+            Reason: dto?.Reason);
+    }
+
+    /// <summary>
     /// POST /api/v1/shop/printers/sync (guide §4.4) — the dispatcher-gate feed.
     /// The response body is not part of the documented contract, so it is only
     /// validated as a success envelope and logged at debug level (no field of

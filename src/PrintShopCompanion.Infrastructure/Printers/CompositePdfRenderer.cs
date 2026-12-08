@@ -86,6 +86,20 @@ public sealed class CompositePdfRenderer : IPdfRenderer
                     name);
                 throw;
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Cancellation (shutdown) is NOT a renderer failure to fall
+                // back from: the next renderer would receive the SAME document
+                // with a dead token, and one that starts spooling before it
+                // checks the token (the raw GDI path creates the spooler job
+                // before its first per-page ct check) would print a job the
+                // caller just aborted — a duplicate once the job is replayed
+                // after restart. Propagate the cancellation unchanged.
+                _logger.LogInformation(
+                    "Renderer {Renderer} aborted by caller cancellation — NOT falling back (the job is being shut down, not failed)",
+                    name);
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Renderer {Renderer} failed; trying next", name);

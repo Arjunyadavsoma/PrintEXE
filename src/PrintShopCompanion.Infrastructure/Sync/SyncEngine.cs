@@ -64,13 +64,22 @@ public sealed class SyncEngine
 
         if (_loopTask is not null)
         {
-            try
+            // Bounded wait — if the loop is stuck in an uncancelable
+            // SQLite write, give up after 3 seconds.
+            // Item E (shutdown safety): when completion cannot be ESTABLISHED
+            // (timeout), KEEP the task + CTS references instead of nulling
+            // them and disposing the CTS under a still-running loop — the
+            // references are the only handle to observe completion later, and
+            // the caller must not dispose the services the loop still uses.
+            var completed = false;
+            try { completed = await Task.WhenAny(_loopTask, Task.Delay(TimeSpan.FromSeconds(3))) == _loopTask; }
+            catch { /* swallow — completion NOT established */ }
+            if (!completed)
             {
-                // Bounded wait — if the loop is stuck in an uncancelable
-                // SQLite write, give up after 3 seconds.
-                await Task.WhenAny(_loopTask, Task.Delay(TimeSpan.FromSeconds(3)));
+                _logger.LogError(
+                    "SyncEngine loop did NOT exit within the 3s shutdown window — task/CTS references KEPT (loop still running); do not dispose the services it uses until it exits");
+                return;
             }
-            catch { /* swallow — we're shutting down anyway */ }
         }
 
         _cts?.Dispose();

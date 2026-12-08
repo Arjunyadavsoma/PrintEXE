@@ -61,8 +61,13 @@ public partial class PrintersViewModel : ObservableObject
         try
         {
             var result = await _printSvc.TestPrintAsync(Selected.FullName);
+            // Honest test-print reporting (item D): a spooler-confirmed job is
+            // the only case where "confirmed" may appear — an unconfirmed
+            // submission says so instead of implying the page printed.
             TestStatus = result.Success
-                ? $"Test print sent to {Selected.DisplayName} (spooler job #{result.SpoolerJobId}, {result.Duration.TotalSeconds:F1}s)."
+                ? result.SpoolerConfirmed
+                    ? $"Test print sent to {Selected.DisplayName} and confirmed in the spooler (job #{result.SpoolerJobId}, {result.Duration.TotalSeconds:F1}s)."
+                    : $"Test print sent to {Selected.DisplayName} — could not confirm it in the spooler ({result.Duration.TotalSeconds:F1}s)."
                 : $"Test print failed: {result.ErrorMessage}";
         }
         finally { IsTestPrinting = false; }
