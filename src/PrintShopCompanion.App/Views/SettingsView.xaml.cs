@@ -37,6 +37,17 @@ public partial class SettingsView : UserControl
         _services.GetRequiredService<INavigationService>().NavigateTo("Login");
     }
 
+    /// <summary>v1.2.0 nav consolidation: the de-navved pages remain one
+    /// click away from Settings — no functionality removed.</summary>
+    private void OpenSyncCenter_Click(object sender, RoutedEventArgs e) =>
+        _services.GetRequiredService<INavigationService>().NavigateTo("SyncCenter");
+
+    private void OpenDiagnostics_Click(object sender, RoutedEventArgs e) =>
+        _services.GetRequiredService<INavigationService>().NavigateTo("Diagnostics");
+
+    private void OpenHelp_Click(object sender, RoutedEventArgs e) =>
+        _services.GetRequiredService<INavigationService>().NavigateTo("Help");
+
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
     {
         try

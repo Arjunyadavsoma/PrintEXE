@@ -170,6 +170,35 @@
                         <Button Content="Open" Click="OpenLogs_Click" DockPanel.Dock="Right"
                                 HorizontalAlignment="Right" Style="{StaticResource SecondaryButton}"/>
                     </DockPanel>
+                    <!-- v1.2.0 nav consolidation: the removed nav items stay one
+                         click away from Settings — no functionality lost. -->
+                    <DockPanel Style="{StaticResource SettingsRow}">
+                        <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                            <TextBlock Text="Sync Center" Style="{StaticResource RowTitle}"/>
+                            <TextBlock Text="Cloud sync status, pending operations and failures"
+                                       Style="{StaticResource RowDescription}"/>
+                        </StackPanel>
+                        <Button Content="Open" Click="OpenSyncCenter_Click" DockPanel.Dock="Right"
+                                HorizontalAlignment="Right" Style="{StaticResource SecondaryButton}"/>
+                    </DockPanel>
+                    <DockPanel Style="{StaticResource SettingsRow}">
+                        <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                            <TextBlock Text="Run diagnostics" Style="{StaticResource RowTitle}"/>
+                            <TextBlock Text="Cloud, database, spooler and printer health checks"
+                                       Style="{StaticResource RowDescription}"/>
+                        </StackPanel>
+                        <Button Content="Open" Click="OpenDiagnostics_Click" DockPanel.Dock="Right"
+                                HorizontalAlignment="Right" Style="{StaticResource SecondaryButton}"/>
+                    </DockPanel>
+                    <DockPanel Style="{StaticResource SettingsRow}">
+                        <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                            <TextBlock Text="Help &amp; Support" Style="{StaticResource RowTitle}"/>
+                            <TextBlock Text="Getting started, common problems, support links"
+                                       Style="{StaticResource RowDescription}"/>
+                        </StackPanel>
+                        <Button Content="Open" Click="OpenHelp_Click" DockPanel.Dock="Right"
+                                HorizontalAlignment="Right" Style="{StaticResource SecondaryButton}"/>
+                    </DockPanel>
                 </StackPanel>
             </Border>
 

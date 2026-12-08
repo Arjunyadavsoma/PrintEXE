@@ -125,6 +125,13 @@
                     <TextBlock Text="Print Queue" Style="{StaticResource PageTitleText}"/>
                     <TextBlock Text="The live shop queue from Printelyx Cloud — every task, every device, one board"
                                Style="{StaticResource PageSubtitleText}"/>
+                    <!-- v1.2.0 consolidation: this-device jobs (download/verify/print
+                         pipeline) live one click deep — the nav highlights Print
+                         Queue while you are there. -->
+                    <Button x:Name="OpenDeviceJobsHint" Content="View this device's print jobs →"
+                            Click="OpenDeviceJobs_Click" Style="{StaticResource GhostButton}"
+                            HorizontalAlignment="Left" Margin="0,6,0,0" Padding="0"
+                            FontSize="12"/>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right"
                             VerticalAlignment="Center">

@@ -234,11 +234,20 @@ public partial class MainWindow : Window
         //   2. TryFindResource + `is Style` — a missing or non-style resource
         //      (WPF returns the UnsetValue sentinel object) leaves the
         //      button's XAML-assigned style in place instead of crashing.
-        var navHighlight = current == "OrderDetails" ? "Orders" : current;
+        var navHighlight = current switch
+        {
+            "OrderDetails" => "Orders",
+            // v1.2.0 consolidation: these pages stay reachable but highlight
+            // their parent destination (device jobs → Print Queue; sync +
+            // diagnostics → Settings).
+            "PrintJobs" => "PrintQueue",
+            "SyncCenter" or "Diagnostics" or "Help" => "Settings",
+            _ => current,
+        };
         foreach (var name in new[]
                  {
-                     "Overview", "PrintQueue", "PrintJobs", "Orders", "Printers", "Devices",
-                     "Notifications", "SyncCenter", "Diagnostics", "Settings", "Help",
+                     "Overview", "PrintQueue", "Orders", "Printers", "Devices",
+                     "Notifications", "Settings",
                  })
         {
             var btn = FindName("Nav" + name) as Button;

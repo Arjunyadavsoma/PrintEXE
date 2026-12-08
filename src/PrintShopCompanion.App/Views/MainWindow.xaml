@@ -44,19 +44,19 @@
                 <!-- Section divider -->
                 <Border DockPanel.Dock="Top" Height="1" Background="{DynamicResource BorderSoftBrush}" Margin="16,0"/>
 
-                <!-- Nav items — main section -->
+                <!-- Nav items — main section (v1.2.0 consolidated: 7 primary
+                     destinations per the workflow brief; Sync Center, Diagnostics
+                     and device Print Jobs remain reachable from Print Queue +
+                     Settings links — no functionality removed, only nav decluttered). -->
                 <StackPanel DockPanel.Dock="Top" Margin="12,12">
                     <TextBlock Text="Menu" FontSize="10.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextSubtleBrush}" Margin="12,0,0,8"/>
                     <Button Content="Overview"     Click="Nav_Click" Tag="Overview"     x:Name="NavOverview"     Style="{StaticResource NavRailItem}"/>
                     <Button Content="Print Queue"  Click="Nav_Click" Tag="PrintQueue"  x:Name="NavPrintQueue"  Style="{StaticResource NavRailItem}"/>
-                    <Button Content="Print Jobs"   Click="Nav_Click" Tag="PrintJobs"   x:Name="NavPrintJobs"   Style="{StaticResource NavRailItem}"/>
                     <Button Content="Orders"       Click="Nav_Click" Tag="Orders"      x:Name="NavOrders"      Style="{StaticResource NavRailItem}"/>
                     <Button Content="Printers"     Click="Nav_Click" Tag="Printers"    x:Name="NavPrinters"    Style="{StaticResource NavRailItem}"/>
                     <Button Content="Devices"      Click="Nav_Click" Tag="Devices"     x:Name="NavDevices"     Style="{StaticResource NavRailItem}"/>
-                    <Button Content="Notifications" Click="Nav_Click" Tag="Notifications" x:Name="NavNotifications" Style="{StaticResource NavRailItem}"/>
-                    <Button Content="Sync Center"  Click="Nav_Click" Tag="SyncCenter"  x:Name="NavSyncCenter"  Style="{StaticResource NavRailItem}"/>
-                    <Button Content="Diagnostics"  Click="Nav_Click" Tag="Diagnostics" x:Name="NavDiagnostics" Style="{StaticResource NavRailItem}"/>
+                    <Button Content="Activity &amp; Alerts" Click="Nav_Click" Tag="Notifications" x:Name="NavNotifications" Style="{StaticResource NavRailItem}"/>
                 </StackPanel>
 
                 <!-- Section divider -->
@@ -67,7 +67,6 @@
                     <TextBlock Text="System" FontSize="10.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextSubtleBrush}" Margin="12,0,0,8"/>
                     <Button Content="Settings" Click="Nav_Click" Tag="Settings" x:Name="NavSettings" Style="{StaticResource NavRailItem}"/>
-                    <Button Content="Help &amp; Support" Click="Nav_Click" Tag="Help" x:Name="NavHelp" Style="{StaticResource NavRailItem}"/>
                 </StackPanel>
 
                 <!-- Bottom: account + sign out -->

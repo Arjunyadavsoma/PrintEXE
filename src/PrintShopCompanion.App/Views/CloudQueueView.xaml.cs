@@ -14,11 +14,13 @@ using PrintShopCompanion.App.ViewModels;
 public partial class CloudQueueView : UserControl
 {
     private readonly CloudQueueViewModel _vm;
+    private readonly Core.Contracts.INavigationService _nav;
 
-    public CloudQueueView(CloudQueueViewModel vm)
+    public CloudQueueView(CloudQueueViewModel vm, Core.Contracts.INavigationService nav)
     {
         InitializeComponent();
         _vm = vm;
+        _nav = nav;
         DataContext = vm;
         // Attach the realtime subscription + the 10s fallback poll on load;
         // detach both on unload (the VM is transient — a leaked timer or
@@ -26,6 +28,11 @@ public partial class CloudQueueView : UserControl
         Loaded += (s, e) => _vm.Start();
         Unloaded += (s, e) => _vm.Detach();
     }
+
+    /// <summary>v1.2.0: jump to this device's local execution queue (the
+    /// download→verify→print pipeline). Nav highlight stays on Print Queue.</summary>
+    private void OpenDeviceJobs_Click(object sender, RoutedEventArgs e) =>
+        _nav.NavigateTo("PrintJobs");
 
     private void Refresh_Click(object sender, RoutedEventArgs e) => _ = _vm.RefreshAsync();
 
