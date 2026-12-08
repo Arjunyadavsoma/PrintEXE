@@ -51,7 +51,7 @@ public static class NotificationTextRedactor
     /// </summary>
     public static string Redact(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return text ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
 
         var result = text;
         result = JwtPattern.Replace(result, Mask);

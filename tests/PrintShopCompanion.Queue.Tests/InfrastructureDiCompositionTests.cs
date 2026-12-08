@@ -83,6 +83,13 @@ public class InfrastructureDiCompositionTests : IDisposable
         // fall back to options defaults) or option resolution throws.
         services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(
             new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+        // SyncEngine (registered by AddPrintShopCompanionInfrastructure) takes
+        // ShopDataStore as a ctor dep; in the App, ShopDataStore is registered
+        // in ConfigureServices. A bare test container must provide it too, or
+        // resolving CommandPoller -> CommandExecutor (which now optionally
+        // takes SyncEngine for restart_sync) throws activating SyncEngine.
+        services.AddSingleton<PrintShopCompanion.Core.Services.ShopDataStore>(_ =>
+            new PrintShopCompanion.Core.Services.ShopDataStore(_ => { }));
         services.AddPrintShopCompanionInfrastructure();
         _provider = services.BuildServiceProvider();
     }
