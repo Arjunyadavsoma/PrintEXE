@@ -3,6 +3,7 @@ namespace PrintShopCompanion.App.Views;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Microsoft.Extensions.DependencyInjection;
 using PrintShopCompanion.App.Services;
 using PrintShopCompanion.App.Tray;
@@ -13,6 +14,7 @@ public partial class MainWindow : Window
 {
     private readonly IServiceProvider _services;
     private readonly INavigationService _nav;
+    private readonly MainViewModel _shell;
     private IUpdateService? _updateService;
 
     // Guards against the user double-clicking "Update Now" and triggering
@@ -20,16 +22,24 @@ public partial class MainWindow : Window
     // 13 seconds, which means the button was clicked 6 times.
     private bool _updateInProgress;
 
-    public MainWindow(IServiceProvider services, INavigationService nav)
+    public MainWindow(IServiceProvider services, INavigationService nav, MainViewModel shell)
     {
         _services = services;
         _nav = nav;
+        _shell = shell;
         InitializeComponent();
 
         // Read the version from the assembly so the sidebar label and
         // startup log always reflect the actually-running build, not a
         // hardcoded literal.
         VersionLabel.Text = AppVersion.Prefixed;
+
+        // Shell wiring (v1.0.4): the persistent top bar + status strip are
+        // driven by the shell view-model. Attach on first Loaded, mirror
+        // every property change onto the named elements, detach on close.
+        _shell.PropertyChanged += OnShellPropertyChanged;
+        Loaded += (_, _) => _shell.Attach();
+        ApplyShellSnapshot();
 
         _nav.ViewChanged += OnViewChanged;
         OnViewChanged();
@@ -55,8 +65,104 @@ public partial class MainWindow : Window
         Closing += OnMainWindowClosing;
     }
 
+    // ── Shell (top bar + status strip) ─────────────────────────────────────
+
+    /// <summary>Push the current shell-VM snapshot onto the named elements once.</summary>
+    private void ApplyShellSnapshot()
+    {
+        TopBarShopName.Text = _shell.ShopName ?? "PrintShop";
+        ConnectionText.Text = _shell.ConnectionText;
+        ConnectionDot.Fill = _shell.IsCloudConnected
+            ? TryFindResource("SuccessBrush") as Brush ?? Brushes.SeaGreen
+            : TryFindResource("TextSubtleBrush") as Brush ?? Brushes.Gray;
+        AgentStatusText.Text = _shell.AgentStatusText;
+        SyncStatusText.Text = _shell.SyncStatusText;
+        StatusCloudDot.Fill = ConnectionDot.Fill;
+        StatusAgent.Text = _shell.AgentStatusText;
+        StatusPrinter.Text = _shell.ActivePrinterText;
+        StatusPending.Text = _shell.PendingJobsText;
+        StatusLastSync.Text = _shell.LastSyncText == "—" ? "Last sync —" : $"Last sync {_shell.LastSyncText}";
+        TopBarUserInitial.Text = _shell.UserInitial;
+        TopBarUserName.Text = _shell.UserLabel;
+        TopBarUserSub.Text = _shell.UserSubtitle;
+        UserInitial.Text = _shell.UserInitial;
+        UserLabel.Text = _shell.UserLabel;
+        UserSubtitle.Text = _shell.UserSubtitle;
+        UpdateNotificationBadge();
+    }
+
+    private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(() => OnShellPropertyChanged(sender, e));
+            return;
+        }
+
+        switch (e.PropertyName)
+        {
+            case nameof(MainViewModel.ShopName):
+                TopBarShopName.Text = _shell.ShopName ?? "PrintShop";
+                break;
+            case nameof(MainViewModel.IsCloudConnected):
+            case nameof(MainViewModel.ConnectionText):
+                ConnectionText.Text = _shell.ConnectionText;
+                ConnectionDot.Fill = _shell.IsCloudConnected
+                    ? TryFindResource("SuccessBrush") as Brush ?? Brushes.SeaGreen
+                    : TryFindResource("TextSubtleBrush") as Brush ?? Brushes.Gray;
+                StatusCloudDot.Fill = ConnectionDot.Fill;
+                break;
+            case nameof(MainViewModel.AgentStatusText):
+                AgentStatusText.Text = _shell.AgentStatusText;
+                StatusAgent.Text = _shell.AgentStatusText;
+                break;
+            case nameof(MainViewModel.SyncStatusText):
+                SyncStatusText.Text = _shell.SyncStatusText;
+                break;
+            case nameof(MainViewModel.LastSyncText):
+                StatusLastSync.Text = _shell.LastSyncText == "—" ? "Last sync —" : $"Last sync {_shell.LastSyncText}";
+                break;
+            case nameof(MainViewModel.ActivePrinterText):
+                StatusPrinter.Text = _shell.ActivePrinterText;
+                break;
+            case nameof(MainViewModel.PendingJobsText):
+                StatusPending.Text = _shell.PendingJobsText;
+                break;
+            case nameof(MainViewModel.UserInitial):
+            case nameof(MainViewModel.UserLabel):
+            case nameof(MainViewModel.UserSubtitle):
+                TopBarUserInitial.Text = _shell.UserInitial;
+                TopBarUserName.Text = _shell.UserLabel;
+                TopBarUserSub.Text = _shell.UserSubtitle;
+                UserInitial.Text = _shell.UserInitial;
+                UserLabel.Text = _shell.UserLabel;
+                UserSubtitle.Text = _shell.UserSubtitle;
+                break;
+            case nameof(MainViewModel.UnreadNotifications):
+                UpdateNotificationBadge();
+                break;
+        }
+    }
+
+    private void UpdateNotificationBadge()
+    {
+        var unread = _shell.UnreadNotifications;
+        NotificationBadgeText.Text = unread > 99 ? "99+" : unread.ToString();
+        NotificationBadge.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void NotificationsBell_Click(object sender, RoutedEventArgs e)
+    {
+        _nav.NavigateTo("Notifications");
+    }
+
     private void OnMainWindowClosing(object? sender, CancelEventArgs e)
     {
+        // Detach the shell's live sources before anything else so late
+        // property changes can't hit a disposed window.
+        try { _shell.Detach(); }
+        catch { /* never block a close */ }
+
         // Read the MinimizeToTrayOnClose option from the App options.
         // Default is false (close = exit), which fixes the "cannot reopen"
         // bug. If the user opts in, close = minimize to tray.
@@ -94,16 +200,22 @@ public partial class MainWindow : Window
     {
         var current = _nav.CurrentView;
 
-        // Show/hide sidebar based on view
+        // Show/hide sidebar + shell chrome based on view. Login is the only
+        // full-screen pre-auth surface; everything else (including the
+        // in-shell Device Link page) keeps the top bar + status strip.
         if (current == "Login")
         {
             SidebarCol.Width = new GridLength(0);
             Sidebar.Visibility = Visibility.Collapsed;
+            TopBar.Visibility = Visibility.Collapsed;
+            StatusStrip.Visibility = Visibility.Collapsed;
         }
         else
         {
             SidebarCol.Width = new GridLength(232);
             Sidebar.Visibility = Visibility.Visible;
+            TopBar.Visibility = Visibility.Visible;
+            StatusStrip.Visibility = Visibility.Visible;
         }
 
         // Highlight the active nav button (and demote the rest). OrderDetails
@@ -123,7 +235,11 @@ public partial class MainWindow : Window
         //      (WPF returns the UnsetValue sentinel object) leaves the
         //      button's XAML-assigned style in place instead of crashing.
         var navHighlight = current == "OrderDetails" ? "Orders" : current;
-        foreach (var name in new[] { "Overview", "Orders", "PrintQueue", "Printers", "SyncCenter", "Diagnostics", "Settings" })
+        foreach (var name in new[]
+                 {
+                     "Overview", "PrintQueue", "PrintJobs", "Orders", "Printers", "Devices",
+                     "Notifications", "SyncCenter", "Diagnostics", "Settings", "Help",
+                 })
         {
             var btn = FindName("Nav" + name) as Button;
             if (btn == null) continue;
@@ -153,12 +269,20 @@ public partial class MainWindow : Window
             "Login" => _services.GetRequiredService<LoginView>(),
             "Overview" => _services.GetRequiredService<OverviewView>(),
             "Orders" => _services.GetRequiredService<OrdersView>(),
-            "PrintQueue" => _services.GetRequiredService<PrintQueueView>(),
+            // "Print Queue" = the live CLOUD queue board (shop-wide task
+            // board from GET /shop/queue + server-confirmed operations).
+            "PrintQueue" => _services.GetRequiredService<CloudQueueView>(),
+            // "Print Jobs" = this device's local execution queue (download →
+            // verify → print → report), previously the "Print Queue" page.
+            "PrintJobs" => _services.GetRequiredService<PrintQueueView>(),
             "Printers" => _services.GetRequiredService<PrintersView>(),
+            "Devices" => _services.GetRequiredService<DevicesView>(),
+            "Notifications" => _services.GetRequiredService<NotificationsView>(),
             "SyncCenter" => _services.GetRequiredService<SyncCenterView>(),
             "Diagnostics" => _services.GetRequiredService<DiagnosticsView>(),
             "DeviceLink" => _services.GetRequiredService<DeviceLinkView>(),
             "Settings" => _services.GetRequiredService<SettingsView>(),
+            "Help" => _services.GetRequiredService<HelpView>(),
             _ => _services.GetRequiredService<OverviewView>()
         };
     }
@@ -262,13 +386,13 @@ public partial class MainWindow : Window
         UpdateStateIcon.Foreground = state switch
         {
             UpdateState.Downloading or UpdateState.Verifying or UpdateState.Extracting
-                => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD9, 0x77, 0x06)),
+                => new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06)),
             UpdateState.Installing or UpdateState.Restarting
-                => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD9, 0x77, 0x06)),
+                => new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06)),
             UpdateState.Failed
-                => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xDC, 0x26, 0x26)),
+                => new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26)),
             _
-                => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xD9, 0x77, 0x06))
+                => new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06))
         };
     }
 

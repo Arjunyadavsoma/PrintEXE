@@ -9,6 +9,7 @@ using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Services;
 using PrintShopCompanion.App.Services;
+using PrintShopCompanion.Infrastructure.Backend;
 
 /// <summary>
 /// Print Queue page — LIVE. Two refresh sources feed it:
@@ -23,6 +24,7 @@ public partial class PrintQueueViewModel : ObservableObject
 {
     private readonly IJobQueue _queue;
     private readonly ShopDataStore _store;
+    private readonly IShopBackend _backend;
     private readonly DispatcherTimer _poll;
 
     [ObservableProperty]
@@ -34,6 +36,13 @@ public partial class PrintQueueViewModel : ObservableObject
     [ObservableProperty]
     private PrintJobRecord? _selected;
 
+    /// <summary>
+    /// v1.1 wave 1: transient operator feedback (cloud-resolution outcomes —
+    /// e.g. "the cloud no longer lists this job as needing review").
+    /// </summary>
+    [ObservableProperty]
+    private string? _statusMessage;
+
     // Summary counts for the header chips (web print-jobs parity).
     public int PendingCount => CountOf(JobStatus.Pending);
     public int ActiveCount => CountOf(JobStatus.Downloading) + CountOf(JobStatus.Rendering)
@@ -42,10 +51,11 @@ public partial class PrintQueueViewModel : ObservableObject
     public int PrintedCount => CountOf(JobStatus.Printed) + CountOf(JobStatus.ReportedPrinted);
     public int FailedCount => CountOf(JobStatus.Failed);
 
-    public PrintQueueViewModel(IJobQueue queue, ShopDataStore store)
+    public PrintQueueViewModel(IJobQueue queue, ShopDataStore store, IShopBackend backend)
     {
         _queue = queue;
         _store = store;
+        _backend = backend;
         _store.PropertyChanged += OnStoreChanged;
         Refresh();
 
@@ -161,25 +171,64 @@ public partial class PrintQueueViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Operator-driven reconciliation. Only enabled for jobs in <see cref="JobStatus.UncertainSpooled"/>
-    /// or <see cref="JobStatus.OutcomeUnknown"/>. The shopkeeper has visually confirmed the paper
-    /// came out (or has manually re-printed). Marks the job as Printed locally and reports to the
-    /// backend on the next heartbeat. <b>Never automatic.</b>
+    /// Operator-driven reconciliation — v1.1 wave 1: CLOUD-CONFIRMED. The
+    /// verdict is sent to Printelyx Cloud FIRST
+    /// (<c>POST /shops/me/jobs/{jobId}/resolve</c>); the local
+    /// <see cref="IJobQueue.MarkResolvedByOperatorAsync"/> mark (uncertain →
+    /// printed, clearing the retry loop) is applied only after the cloud
+    /// accepts it. Only enabled for jobs in <see cref="JobStatus.UncertainSpooled"/>
+    /// or <see cref="JobStatus.OutcomeUnknown"/>. <b>Never automatic.</b>
+    /// <para>On <see cref="JobNotInReviewException"/> the cloud is AHEAD of
+    /// us (another operator resolved it, the agent reported a terminal
+    /// status, or the stale-recovery worker moved it on) — apply locally and
+    /// refresh. On any other cloud failure the local mark is SKIPPED: the
+    /// cloud is the authoritative record, so a local-only resolution would
+    /// lie to the operator console.</para>
     /// </summary>
     [RelayCommand]
-    private async Task MarkResolvedAsync()
+    private async Task ResolveAsync(string? outcome)
     {
         if (Selected is null) return;
+        if (outcome is not ("completed" or "failed")) return;
         if (Selected.Status is not (JobStatus.UncertainSpooled or JobStatus.OutcomeUnknown))
             return;
-        await _queue.MarkResolvedByOperatorAsync(Selected.JobId);
-        _ = RefreshSilentlyAsync();
+
+        var job = Selected;
+        StatusMessage = null;
+        try
+        {
+            // Cloud FIRST — the operator console's queue is the authority.
+            await _backend.ResolveJobAsync(job.JobId, outcome, note: null);
+            // Cloud accepted → apply the local reconciliation mark. The local
+            // queue's only operator-reconciliation primitive is
+            // MarkResolvedByOperatorAsync (uncertain → printed, ends the
+            // local retry loop); the outcome itself lives in the cloud.
+            await _queue.MarkResolvedByOperatorAsync(job.JobId);
+        }
+        catch (JobNotInReviewException)
+        {
+            StatusMessage = "The cloud no longer lists this job as needing review — applying locally and refreshing.";
+            await _queue.MarkResolvedByOperatorAsync(job.JobId);
+        }
+        catch (Exception ex)
+        {
+            // Real failure (network, rate limit, UNAUTHORIZED…): do NOT mark
+            // locally — surface it; the cloud stays authoritative.
+            StatusMessage = $"Could not confirm the resolution with Printelyx Cloud — the job was NOT marked locally. ({ex.Message})";
+            Serilog.Log.Warning(ex, "Cloud resolve failed for job {JobId} ({Outcome}) — local mark skipped",
+                job.JobId, outcome);
+            await RefreshSilentlyAsync();
+            return;
+        }
+        await RefreshSilentlyAsync();
     }
 
     /// <summary>
     /// Operator-driven reprint. Only enabled for jobs in <see cref="JobStatus.UncertainSpooled"/>
     /// or <see cref="JobStatus.OutcomeUnknown"/> — explicitly tells the queue to retry the
-    /// job from the beginning.
+    /// job from the beginning. v1.1 wave 1: LOCAL semantics only — this
+    /// re-queues this device's print of a cloud-known job (the cloud-side
+    /// re-queue lives on the Print Queue board's Reprint action).
     /// </summary>
     [RelayCommand]
     private async Task ReprintAsync()
@@ -187,6 +236,8 @@ public partial class PrintQueueViewModel : ObservableObject
         if (Selected is null) return;
         if (Selected.Status is not (JobStatus.UncertainSpooled or JobStatus.OutcomeUnknown))
             return;
+        Serilog.Log.Information("Reprint requested for cloud-known job {JobId} — local re-queue only",
+            Selected.JobId);
         await _queue.ReleaseAsync(Selected.JobId);
         _ = RefreshSilentlyAsync();
     }

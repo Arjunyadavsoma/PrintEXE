@@ -4,21 +4,20 @@
     xmlns:sys="clr-namespace:System;assembly=System.Runtime">
 
     <!-- ====================================================================
-         PRINTSHOP COMPANION DESIGN SYSTEM — SKYLEARn EDITION
+         PRINTSHOP COMPANION DESIGN SYSTEM — PRINTEXE BRAND EDITION
          Centralized design tokens. Use these everywhere; do not hardcode
          colors, fonts, sizes, or spacing in views.
 
-         Color palette (WEB-PARITY — mirrors printshop-saas globals.css
-         SKYLEARn tokens; see Core/Presentation/WebUiCatalog.cs):
-           Brand      1D4ED8 (Sky Deep)  primary actions, brand identity
-                                          = web accent token (WCAG AA: 6.7:1
-                                            with white text at any size)
-           Accent     1E40AF (deepened)  hover/pressed = web accent-press token
-           Dark       1E3A8A (sky-900)   pressed/selected text
-           Soft       DBEAFE (Sky Soft)  = web accent-tint token
-           Softer     EFF6FF             active nav item background
-           Sky        3B82F6             non-text accents (icons, decor)
-           Info       1D4ED8 / DBEAFE    = web info (paid, in flight)
+         Color palette (v1.0.4 — PrintEXE desktop identity: steel-blue primary
+         + violet accent; steel-tinted neutrals; semantic status colors):
+           Brand      334E68 (Steel Blue) primary actions, brand identity
+                                        (white text: 9.0:1 — WCAG AAA)
+           Accent     5B4BC4 (Violet)     hover/pressed + focus ring —
+                                        the accent moment of the identity
+           Dark       2A3F55 (deep steel) pressed/selected text on soft
+           Soft       D9E2EC (steel tint) soft brand fill, selected rows
+           Softer     F0F4F9             active nav item background
+           Info       334E68 / D9E2EC    in-flight/paid states (steel)
            Success    16A34A / DCFCE7    Leaf Deep / Leaf Soft (ready)
            Warning    D97706 / FEF3C7    Sun Deep / sun soft (awaiting)
            Danger     DC2626 / FEE2E2    deep coral / Coral Soft
@@ -41,12 +40,12 @@
     ==================================================================== -->
 
     <!-- ==================== COLORS ==================== -->
-    <Color x:Key="BrandColor">#1D4ED8</Color>
-    <Color x:Key="BrandAccentColor">#1E40AF</Color>
-    <Color x:Key="BrandDarkColor">#1E3A8A</Color>
-    <Color x:Key="BrandSoftColor">#DBEAFE</Color>
-    <Color x:Key="BrandSofterColor">#EFF6FF</Color>
-    <Color x:Key="BrandBorderColor">#93C5FD</Color>
+    <Color x:Key="BrandColor">#334E68</Color>
+    <Color x:Key="BrandAccentColor">#5B4BC4</Color>
+    <Color x:Key="BrandDarkColor">#2A3F55</Color>
+    <Color x:Key="BrandSoftColor">#D9E2EC</Color>
+    <Color x:Key="BrandSofterColor">#F0F4F9</Color>
+    <Color x:Key="BrandBorderColor">#B7C9DA</Color>
     <Color x:Key="SurfaceColor">#FFFFFF</Color>
     <Color x:Key="BackgroundColor">#F8FAFC</Color>
     <Color x:Key="BorderColor">#E2E8F0</Color>
@@ -65,9 +64,9 @@
     <Color x:Key="DangerColor">#DC2626</Color>
     <Color x:Key="DangerSoftColor">#FEE2E2</Color>
     <Color x:Key="DangerBorderColor">#FCA5A5</Color>
-    <Color x:Key="InfoColor">#1D4ED8</Color>
-    <Color x:Key="InfoSoftColor">#DBEAFE</Color>
-    <Color x:Key="InfoBorderColor">#93C5FD</Color>
+    <Color x:Key="InfoColor">#334E68</Color>
+    <Color x:Key="InfoSoftColor">#D9E2EC</Color>
+    <Color x:Key="InfoBorderColor">#B7C9DA</Color>
 
     <SolidColorBrush x:Key="BrandBrush" Color="{StaticResource BrandColor}" />
     <SolidColorBrush x:Key="BrandAccentBrush" Color="{StaticResource BrandAccentColor}" />
@@ -121,7 +120,7 @@
          focus ring = brand; disabled = 40% body text on soft border. -->
     <Color x:Key="HoverOverlayColor">#14000000</Color>
     <Color x:Key="PressedOverlayColor">#28000000</Color>
-    <Color x:Key="FocusRingColor">#1D4ED8</Color>
+    <Color x:Key="FocusRingColor">#5B4BC4</Color>
     <Color x:Key="DisabledTextColor">#9CA3AF</Color>
     <SolidColorBrush x:Key="HoverOverlayBrush" Color="{StaticResource HoverOverlayColor}" />
     <SolidColorBrush x:Key="PressedOverlayBrush" Color="{StaticResource PressedOverlayColor}" />

@@ -202,6 +202,15 @@ public partial class App : Application
                     services.AddTransient<DeviceLinkViewModel>();
                     services.AddTransient<OrderDetailsViewModel>();
                     services.AddTransient<DiagnosticsViewModel>();
+                    // v1.0.4 shell + new pages: the live CLOUD queue board
+                    // (Print Queue), this-device queue (Print Jobs), device
+                    // fleet, notification center, help & support, and the
+                    // shell view-model that drives the top bar + status strip.
+                    services.AddSingleton<MainViewModel>();
+                    services.AddTransient<CloudQueueViewModel>();
+                    services.AddTransient<DevicesViewModel>();
+                    services.AddTransient<NotificationsViewModel>();
+                    services.AddTransient<HelpViewModel>();
                     services.AddTransient<LoginView>();
                     services.AddTransient<OverviewView>();
                     services.AddTransient<OrdersView>();
@@ -212,7 +221,19 @@ public partial class App : Application
                     services.AddTransient<DeviceLinkView>();
                     services.AddTransient<OrderDetailsView>();
                     services.AddTransient<DiagnosticsView>();
+                    services.AddTransient<CloudQueueView>();
+                    services.AddTransient<DevicesView>();
+                    services.AddTransient<NotificationsView>();
+                    services.AddTransient<HelpView>();
                     services.AddSingleton<TrayIconHost>();
+                    // v1.0.4: notification center + prefs store, theme service
+                    // (applies the saved theme at startup), autostart service
+                    // (previously unregistered — GetRequiredService threw and
+                    // was swallowed, so the Startup shortcut never synced).
+                    services.AddSingleton<PrintShopCompanion.Infrastructure.Notification.NotificationPreferencesStore>();
+                    services.AddSingleton<PrintShopCompanion.App.Services.NotificationService>();
+                    services.AddSingleton<PrintShopCompanion.App.Services.AutoStartService>();
+                    services.AddSingleton<PrintShopCompanion.App.Services.ThemeService>();
                 })
                 .Build();
 
@@ -314,6 +335,16 @@ public partial class App : Application
             var main = _host.Services.GetRequiredService<MainWindow>();
             main.Show();
             Log.Information("Main window shown");
+
+            // v1.0.4: apply the saved theme at startup (previously nothing
+            // called ThemeService at boot — a saved dark preference only took
+            // effect after opening Settings). Then start the notification
+            // center (subscribes to realtime/sync events for the bell badge
+            // and toasts). Both are UI-thread safe here.
+            try { _host.Services.GetService<PrintShopCompanion.App.Services.ThemeService>()?.ApplyFromOptions(); }
+            catch (Exception ex) { Log.Warning(ex, "Theme apply at startup failed (non-fatal)"); }
+            try { _host.Services.GetService<PrintShopCompanion.App.Services.NotificationService>()?.Start(); }
+            catch (Exception ex) { Log.Warning(ex, "Notification service start failed (non-fatal)"); }
             if (_ciSmoke)
             {
                 // Phase 7: assert the REAL MainWindow completes the WPF Loaded
@@ -629,6 +660,14 @@ public partial class App : Application
                     {
                         Log.Information("Update available: {Current} -> {Latest}", update.CurrentVersion, update.LatestVersion);
                         Dispatcher.Invoke(() => main.ShowUpdateBanner(update));
+                        // v1.0.4: also surface it through the notification
+                        // center (bell badge + optional toast, prefs-gated).
+                        try
+                        {
+                            _host.Services.GetService<PrintShopCompanion.App.Services.NotificationService>()
+                                ?.NotifyUpdateAvailable(update.LatestVersion);
+                        }
+                        catch { /* non-fatal — the banner already shows it */ }
                     }
                 }
                 catch (OperationCanceledException) when (_appCts.IsCancellationRequested) { }
@@ -1556,6 +1595,11 @@ public partial class App : Application
         // 1b. Detach the system power-mode hook (SystemEvents would otherwise
         //     keep the process referenced).
         try { Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+
+        // 1c. Stop the notification center (unsubscribes realtime/sync events
+        //     before the socket is torn down in step 2b).
+        try { _host?.Services.GetService<PrintShopCompanion.App.Services.NotificationService>()?.Stop(); }
+        catch { /* non-fatal */ }
 
         // 2. Signal ALL background work to stop
         try { _appCts?.Cancel(); Log.Information("Cancellation requested"); } catch { }

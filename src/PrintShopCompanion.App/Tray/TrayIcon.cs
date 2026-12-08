@@ -12,7 +12,7 @@ using PrintShopCompanion.App.Views;
 /// for the shopkeeper — the companion "lives" in the tray and only shows
 /// the full window on demand. The context menu has:
 /// <list type="bullet">
-///   <item>Open Dashboard</item>
+///   <item>Open Overview</item>
 ///   <item>Send a test print</item>
 ///   <item>Pause / resume queue</item>
 ///   <item>Settings</item>
@@ -47,11 +47,11 @@ public sealed class TrayIconHost : IDisposable
         var menu = new System.Windows.Controls.ContextMenu();
         menu.Items.Add(new System.Windows.Controls.MenuItem
         {
-            Header = "Open Dashboard",
+            Header = "Open Overview",
             Command = new RelayCommand(() =>
             {
                 var nav = _services.GetRequiredService<INavigationService>();
-                nav.NavigateTo("Dashboard");
+                nav.NavigateTo("Overview");
                 var main = _services.GetRequiredService<MainWindow>();
                 main.Activate(); main.Show();
             })

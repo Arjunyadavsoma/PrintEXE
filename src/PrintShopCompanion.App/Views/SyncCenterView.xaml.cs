@@ -29,7 +29,7 @@ public partial class SyncCenterView : UserControl
         finally
         {
             ManualSyncButton.IsEnabled = true;
-            ManualSyncButton.Content = "↻  Sync Now";
+            ManualSyncButton.Content = "Sync now";
         }
     }
 }

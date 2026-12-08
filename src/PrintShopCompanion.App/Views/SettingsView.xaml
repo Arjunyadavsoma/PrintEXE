@@ -28,6 +28,13 @@
             <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
             <Setter Property="Margin" Value="0,2,0,0"/>
         </Style>
+        <!-- Inline failure message under a row — shown only when the property
+             is set (StringToVis), never faked. -->
+        <Style x:Key="RowError" TargetType="TextBlock" BasedOn="{StaticResource RowDescription}">
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,6,0,0"/>
+        </Style>
     </UserControl.Resources>
 
     <ScrollViewer Background="{DynamicResource BackgroundBrush}" VerticalScrollBarVisibility="Auto">
@@ -38,7 +45,10 @@
             <TextBlock Text="Configure your companion app and account"
                        Style="{StaticResource PageSubtitleText}" Margin="0,0,0,24"/>
 
-            <!-- ===== Application section ===== -->
+            <!-- ===== Application section =====
+                 Every toggle is bound two-way and applies immediately — there
+                 is no Save button. The description of each row states exactly
+                 WHEN the change takes effect (immediate / next close). -->
             <TextBlock Text="Application" Style="{StaticResource SectionHeadingText}"/>
             <Border Style="{StaticResource Card}" Padding="0">
                 <StackPanel>
@@ -46,10 +56,14 @@
                     <DockPanel Style="{StaticResource SettingsRow}">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                             <TextBlock Text="Launch at Windows startup" Style="{StaticResource RowTitle}"/>
-                            <TextBlock Text="Open the companion when you sign in to Windows"
+                            <TextBlock Text="Register a per-user Startup shortcut. Applies immediately."
                                        Style="{StaticResource RowDescription}"/>
+                            <TextBlock Text="{Binding AutoStartError}" Style="{StaticResource RowError}"
+                                       Visibility="{Binding AutoStartError, Converter={StaticResource StringToVis}}"/>
                         </StackPanel>
-                        <CheckBox DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        <CheckBox DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  IsChecked="{Binding LaunchAtStartup, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"/>
                     </DockPanel>
                     <Border Style="{StaticResource RowDivider}"/>
 
@@ -57,10 +71,14 @@
                     <DockPanel Style="{StaticResource SettingsRow}">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                             <TextBlock Text="Minimize to tray on close" Style="{StaticResource RowTitle}"/>
-                            <TextBlock Text="Keep the companion running in the system tray"
-                                       Style="{StaticResource RowDescription}"/>
+                            <TextBlock Text="Keep the companion running in the system tray. Takes effect the next time you close the window — no restart needed."
+                                       Style="{StaticResource RowDescription}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding TrayError}" Style="{StaticResource RowError}"
+                                       Visibility="{Binding TrayError, Converter={StaticResource StringToVis}}"/>
                         </StackPanel>
-                        <CheckBox DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        <CheckBox DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  IsChecked="{Binding MinimizeToTray, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"/>
                     </DockPanel>
                     <Border Style="{StaticResource RowDivider}"/>
 
@@ -68,10 +86,14 @@
                     <DockPanel Style="{StaticResource SettingsRow}">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                             <TextBlock Text="Follow system theme" Style="{StaticResource RowTitle}"/>
-                            <TextBlock Text="Match Windows light/dark mode automatically"
+                            <TextBlock Text="Match the Windows light/dark setting. Applies immediately."
                                        Style="{StaticResource RowDescription}"/>
+                            <TextBlock Text="{Binding ThemeError}" Style="{StaticResource RowError}"
+                                       Visibility="{Binding ThemeError, Converter={StaticResource StringToVis}}"/>
                         </StackPanel>
-                        <CheckBox DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        <CheckBox DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  IsChecked="{Binding FollowSystemTheme, Mode=TwoWay}"
+                                  IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"/>
                     </DockPanel>
                 </StackPanel>
             </Border>
@@ -83,13 +105,24 @@
                     <DockPanel Style="{StaticResource SettingsRow}">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                             <TextBlock Text="Connected shop" Style="{StaticResource MutedText}"/>
-                            <TextBlock x:Name="ShopNameLabel" Text="Not connected" FontSize="14"
+                            <TextBlock Text="{Binding ShopName}" FontSize="14"
                                        FontWeight="Medium" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
                         </StackPanel>
+                        <!-- Honest pill: linked when the backend actually holds a
+                             device registration. Cloud reachability is NOT
+                             tracked here — Diagnostics owns that — so the pill
+                             never claims it. -->
                         <Border Style="{StaticResource StatusPill}" Background="{DynamicResource SuccessSoftBrush}"
-                                DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <TextBlock Text="Connected" Style="{StaticResource StatusPillText}"
+                                DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Visibility="{Binding IsDeviceLinked, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Linked" Style="{StaticResource StatusPillText}"
                                        Foreground="{DynamicResource SuccessBrush}"/>
+                        </Border>
+                        <Border Style="{StaticResource StatusPill}" Background="{DynamicResource BorderSoftBrush}"
+                                DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Visibility="{Binding IsDeviceLinked, Converter={StaticResource InverseBoolToVis}}">
+                            <TextBlock Text="Not linked" Style="{StaticResource StatusPillText}"
+                                       Foreground="{DynamicResource TextMutedBrush}"/>
                         </Border>
                     </DockPanel>
                     <Border Style="{StaticResource RowDivider}"/>
@@ -97,7 +130,7 @@
                     <DockPanel Style="{StaticResource SettingsRow}">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                             <TextBlock Text="Device ID" Style="{StaticResource MutedText}"/>
-                            <TextBlock x:Name="DeviceIdLabel" Text="—" FontSize="14"
+                            <TextBlock Text="{Binding DeviceId}" FontSize="14"
                                        FontFamily="{StaticResource MonoFontFamily}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
                         </StackPanel>
                     </DockPanel>
@@ -105,8 +138,19 @@
 
                     <DockPanel Style="{StaticResource SettingsRow}">
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                            <TextBlock Text="Cloud service" Style="{StaticResource MutedText}"/>
+                            <TextBlock Text="{Binding CloudUrl}" FontSize="14"
+                                       FontFamily="{StaticResource MonoFontFamily}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
+                            <TextBlock Text="Backend for jobs, realtime and sync"
+                                       Style="{StaticResource RowDescription}"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Border Style="{StaticResource RowDivider}"/>
+
+                    <DockPanel Style="{StaticResource SettingsRow}">
+                        <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                             <TextBlock Text="App version" Style="{StaticResource MutedText}"/>
-                            <TextBlock x:Name="VersionLabel" Text="v0.4.3" FontSize="14"
+                            <TextBlock Text="{Binding AppVersionText}" FontSize="14"
                                        FontFamily="{StaticResource MonoFontFamily}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
                         </StackPanel>
                     </DockPanel>
@@ -132,15 +176,33 @@
             <!-- ===== Account section ===== -->
             <TextBlock Text="Account" Style="{StaticResource SectionHeadingText}"/>
             <Border Style="{StaticResource Card}" Padding="0">
-                <DockPanel Style="{StaticResource SettingsRow}">
-                    <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                        <TextBlock Text="Sign out of this device" Style="{StaticResource RowTitle}"/>
-                        <TextBlock Text="You'll need to sign in again to receive print jobs"
-                                   Style="{StaticResource RowDescription}"/>
-                    </StackPanel>
-                    <Button Content="Sign out" Click="SignOut_Click" DockPanel.Dock="Right"
-                            HorizontalAlignment="Right" Style="{StaticResource DangerButton}"/>
-                </DockPanel>
+                <StackPanel>
+                    <!-- Unlink: revokes the device server-side (dashboard →
+                         Devices) and clears this PC's credentials. -->
+                    <DockPanel Style="{StaticResource SettingsRow}">
+                        <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                            <TextBlock Text="Unlink this device" Style="{StaticResource RowTitle}"/>
+                            <TextBlock Text="Revokes this PC on the server (Devices page) and clears its credentials. You'll need to pair again to receive jobs."
+                                       Style="{StaticResource RowDescription}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding UnlinkError}" Style="{StaticResource RowError}"
+                                       Visibility="{Binding UnlinkError, Converter={StaticResource StringToVis}}"/>
+                        </StackPanel>
+                        <Button Content="Unlink this device" Click="UnlinkDevice_Click" DockPanel.Dock="Right"
+                                HorizontalAlignment="Right" Style="{StaticResource DangerButton}"
+                                IsEnabled="{Binding IsUnlinking, Converter={StaticResource InverseBool}}"/>
+                    </DockPanel>
+                    <Border Style="{StaticResource RowDivider}"/>
+
+                    <DockPanel Style="{StaticResource SettingsRow}">
+                        <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                            <TextBlock Text="Sign out of this device" Style="{StaticResource RowTitle}"/>
+                            <TextBlock Text="You'll need to sign in again to receive print jobs"
+                                       Style="{StaticResource RowDescription}"/>
+                        </StackPanel>
+                        <Button Content="Sign out" Click="SignOut_Click" DockPanel.Dock="Right"
+                                HorizontalAlignment="Right" Style="{StaticResource DangerButton}"/>
+                    </DockPanel>
+                </StackPanel>
             </Border>
         </StackPanel>
     </ScrollViewer>

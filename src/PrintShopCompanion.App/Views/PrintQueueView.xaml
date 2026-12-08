@@ -97,13 +97,27 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Page header -->
+        <!-- Page header. v1.1 wave 1: the page was re-titled "Print Jobs" —
+             it is this DEVICE's local execution queue; the shop's live
+             cloud queue board is the Print Queue page. -->
         <Border Grid.Row="0" Style="{StaticResource PageHeader}">
             <DockPanel Margin="{StaticResource PageMargin}">
                 <StackPanel DockPanel.Dock="Left">
-                    <TextBlock Text="Print Queue" Style="{StaticResource PageTitleText}"/>
-                    <TextBlock Text="Local print jobs — refreshes live as jobs dispatch and print"
+                    <TextBlock Text="Print Jobs" Style="{StaticResource PageTitleText}"/>
+                    <TextBlock Text="This device's print jobs — downloaded, verified and printed locally"
                                Style="{StaticResource PageSubtitleText}"/>
+                    <!-- Cross-link to the cloud queue board. Navigation target:
+                         the "PrintQueue" nav key (the shell maps it to the
+                         CloudQueueView) — see OpenCloudQueueHint_Click. -->
+                    <TextBlock x:Name="OpenCloudQueueHint" Margin="0,7,0,0" Cursor="Hand" Background="Transparent"
+                               MouseLeftButtonUp="OpenCloudQueueHint_Click" ToolTip="Open the live cloud queue board">
+                        <Run Text="Managing the shop's live queue? " FontSize="12"
+                             Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Underline>
+                            <Run Text="Open Print Queue" FontSize="12" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource BrandDarkBrush}"/>
+                        </Underline>
+                    </TextBlock>
                 </StackPanel>
                 <Button Content="Refresh" Click="Refresh_Click" DockPanel.Dock="Right"
                         HorizontalAlignment="Right" Style="{StaticResource SecondaryButton}"/>
@@ -221,26 +235,38 @@
                     </ListView.ItemTemplate>
                 </ListView>
 
-                <!-- Selection action bar — the operator commands -->
+                <!-- Selection action bar — the operator commands.
+                     v1.1 wave 1: "Mark resolved" became the two cloud-confirmed
+                     resolve actions (ResolveAsync talks to Printelyx Cloud FIRST;
+                     the local mark only happens once the cloud accepts it). -->
                 <Border Background="{DynamicResource SubsurfaceBrush}"
                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1"
                         Padding="20,12">
-                    <DockPanel>
-                        <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="12"
-                                   Foreground="{DynamicResource TextMutedBrush}">
-                            <Run Text="Selected: " />
-                            <Run Text="{Binding Selected.Title, Mode=OneWay, FallbackValue='—'}"/>
-                        </TextBlock>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="Retry" Click="Retry_Click" Style="{StaticResource OperatorButton}"/>
-                            <Button Content="Mark resolved" Click="MarkResolved_Click" Style="{StaticResource OperatorButton}"/>
-                            <Button Content="Reprint" Click="Reprint_Click" Style="{StaticResource OperatorButton}"/>
-                            <Button Content="Cancel job" Click="CancelJob_Click" Style="{StaticResource DangerButton}"
-                                    Padding="14,7" FontSize="12" Margin="0,0,8,0" MinHeight="32"/>
-                            <Button Content="Clear failed" Click="ClearFailed_Click" Style="{StaticResource DangerButton}"
-                                    Padding="14,7" FontSize="12" MinHeight="32"/>
-                        </StackPanel>
-                    </DockPanel>
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="12"
+                                       Foreground="{DynamicResource TextMutedBrush}">
+                                <Run Text="Selected: " />
+                                <Run Text="{Binding Selected.Title, Mode=OneWay, FallbackValue='—'}"/>
+                            </TextBlock>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="Retry" Click="Retry_Click" Style="{StaticResource OperatorButton}"/>
+                                <Button Content="Resolve as completed" Click="ResolveCompleted_Click" Style="{StaticResource OperatorButton}"/>
+                                <Button Content="Resolve as failed" Click="ResolveFailed_Click" Style="{StaticResource DangerButton}"
+                                        Padding="14,7" FontSize="12" Margin="0,0,8,0" MinHeight="32"/>
+                                <Button Content="Reprint" Click="Reprint_Click" Style="{StaticResource OperatorButton}"/>
+                                <Button Content="Cancel job" Click="CancelJob_Click" Style="{StaticResource DangerButton}"
+                                        Padding="14,7" FontSize="12" Margin="0,0,8,0" MinHeight="32"/>
+                                <Button Content="Clear failed" Click="ClearFailed_Click" Style="{StaticResource DangerButton}"
+                                        Padding="14,7" FontSize="12" MinHeight="32"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <!-- Cloud-resolution feedback (e.g. "the cloud no longer
+                             lists this job as needing review"). -->
+                        <TextBlock Text="{Binding StatusMessage}" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource WarningForegroundBrush}" Margin="0,8,0,0"
+                                   Visibility="{Binding StatusMessage, Converter={StaticResource StringToVis}}"/>
+                    </StackPanel>
                 </Border>
 
                 <!-- Empty state -->

@@ -6,21 +6,35 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Extensions.DependencyInjection;
 using PrintShopCompanion.App.Services;
+using PrintShopCompanion.App.ViewModels;
 using PrintShopCompanion.Core.Contracts;
 
 public partial class SettingsView : UserControl
 {
     private readonly IServiceProvider _services;
+    private readonly SettingsViewModel _vm;
 
     public SettingsView(IServiceProvider services)
     {
         InitializeComponent();
         _services = services;
 
-        // Always read the version from the assembly — never hardcode it.
-        // The original SettingsView hardcoded "v0.4.1" which is why a successful
-        // update still showed v0.4.1 in the UI even after the swap.
-        VersionLabel.Text = AppVersion.Prefixed;
+        // Match the other screens: the view resolves its own VM from DI and
+        // every label on the page binds to it (the old code-behind hardcoded
+        // x:Name labels, including a stale "v0.4.3" version).
+        _vm = services.GetRequiredService<SettingsViewModel>();
+        DataContext = _vm;
+
+        // After a successful unlink the app must land on the login flow the
+        // same way MainWindow.Logout_Click does. MainWindow is out of scope
+        // for this repair, so replicate the post-sign-out navigation here via
+        // the DI navigation service.
+        _vm.DeviceRevoked += OnDeviceRevoked;
+    }
+
+    private void OnDeviceRevoked()
+    {
+        _services.GetRequiredService<INavigationService>().NavigateTo("Login");
     }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
@@ -64,5 +78,22 @@ public partial class SettingsView : UserControl
             Serilog.Log.Warning(ex, "Settings sign-out: clearing the persisted session failed (non-fatal)");
         }
         _services.GetRequiredService<INavigationService>().NavigateTo("Login");
+    }
+
+    private void UnlinkDevice_Click(object sender, RoutedEventArgs e)
+    {
+        // A destructive action is never silent — confirm first, then run the
+        // ViewModel's revoke command (server-side DELETE agents/{id} + local
+        // credential clear + sign-out). The view navigates to Login when the
+        // VM raises DeviceRevoked.
+        var confirm = MessageBox.Show(
+            "This device will lose access to new jobs and shop data. Continue?",
+            "Unlink this device",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        if (_vm.RevokeDeviceCommand.CanExecute(null))
+            _vm.RevokeDeviceCommand.Execute(null);
     }
 }
