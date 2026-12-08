@@ -40,7 +40,7 @@ public sealed class NotificationCenterTests : IDisposable
 
     /// <summary>Synthetic clock base (2026-01-01T12:00:00Z) + seconds offset.</summary>
     private static DateTimeOffset T(int seconds) =>
-        new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero).AddSeconds(seconds);
+        new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero).AddSeconds(seconds);
 
     // ── dedup window ──
 
@@ -192,7 +192,7 @@ public sealed class NotificationCenterTests : IDisposable
         center.History.Items[0].Title.Should().Be("Job 5", "newest first");
         center.History.Items[1].Title.Should().Be("Job 4");
         center.History.Items[2].Title.Should().Be("Job 3");
-        center.History.Items.Should().NotContain(r => r.Title is "Job 1" or "Job 2");
+        center.History.Items.Should().NotContain(r => r.Title == "Job 1" || r.Title == "Job 2");
         center.History.UnreadCount.Should().Be(3, "evicted unread rows stop counting");
     }
 
@@ -298,7 +298,7 @@ public sealed class NotificationRedactionTests
 public sealed class ConnectionOutageMonitorTests
 {
     private static DateTimeOffset T(int seconds) =>
-        new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero).AddSeconds(seconds);
+        new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero).AddSeconds(seconds);
 
     [Fact]
     public void Blip_under_threshold_is_silent()
