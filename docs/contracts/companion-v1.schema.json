@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "contractVersion": "1.2",
+  "contractVersion": "1.3",
   "title": "PrintShop Companion API Contract v1",
   "$comment": "GENERATED FILE — do not edit by hand. Source: src/lib/contracts/companion.ts (saas repo). Regenerate with `bun scripts/contracts/gen-schema.ts`, then copy byte-identical into the PrintEXE repo at docs/contracts/companion-v1.schema.json. Human contract: docs/integration/COMPANION_V1_CONTRACT.md.",
   "definitions": {
@@ -428,7 +428,16 @@
             "cancel_job",
             "retry_job",
             "test_print",
-            "diagnostics"
+            "diagnostics",
+            "rename_device",
+            "rename_printer",
+            "set_default_printer",
+            "enable_printer",
+            "disable_printer",
+            "apply_printer_settings",
+            "restart_sync",
+            "refresh_cloud_connection",
+            "restart_application"
           ]
         },
         "payload": {
@@ -477,6 +486,104 @@
             "commandId",
             "status",
             "expiresAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "success",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "configAckRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "printerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ackRev": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "applied": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "printerId",
+        "ackRev",
+        "applied"
+      ],
+      "additionalProperties": false
+    },
+    "configAckResponse": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean",
+          "const": true
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "printerId": {
+              "type": "string"
+            },
+            "ackRev": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "applied": {
+              "type": "boolean"
+            },
+            "configAckRev": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "desiredConfigRev": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "idempotentReplay": {
+              "type": "boolean"
+            },
+            "skipped": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "printerId",
+            "ackRev",
+            "applied",
+            "configAckRev",
+            "desiredConfigRev",
+            "idempotentReplay"
           ],
           "additionalProperties": false
         }
@@ -1832,6 +1939,14 @@
       "responseSchema": "commandIssuedResponse"
     },
     {
+      "method": "POST",
+      "path": "/api/v1/agents/config/ack",
+      "auth": "device-token",
+      "sourceFile": "src/app/api/v1/agents/config/ack/route.ts",
+      "requestSchema": "configAckRequest",
+      "responseSchema": "configAckResponse"
+    },
+    {
       "method": "GET",
       "path": "/api/v1/agents/jobs/pending",
       "auth": "device-token",
@@ -2143,6 +2258,35 @@
           "jobId": "0a0b0c0d-1111-4222-8333-444455556666"
         },
         "idempotencyKey": "dash-2026-11-20-0007"
+      },
+      {
+        "commandType": "rename_device",
+        "payload": {
+          "name": "Front-desk PC"
+        }
+      },
+      {
+        "commandType": "set_default_printer",
+        "payload": {
+          "purpose": "color",
+          "printerId": "9a8b7c6d-1111-4222-8333-444455556666"
+        }
+      },
+      {
+        "commandType": "apply_printer_settings",
+        "payload": {
+          "printerId": "9a8b7c6d-1111-4222-8333-444455556666",
+          "settings": {
+            "defaultDuplex": "single",
+            "defaultPaperSize": "A4"
+          }
+        }
+      },
+      {
+        "commandType": "restart_application",
+        "payload": {
+          "confirm": true
+        }
       }
     ],
     "commandIssuedResponse": [
@@ -2152,6 +2296,44 @@
           "commandId": "c1d2e3f4-1111-4222-8333-444455556666",
           "status": "requested",
           "expiresAt": "2026-11-20T12:35:00.000Z"
+        }
+      }
+    ],
+    "configAckRequest": [
+      {
+        "printerId": "9a8b7c6d-1111-4222-8333-444455556666",
+        "ackRev": 3,
+        "applied": true
+      },
+      {
+        "printerId": "9a8b7c6d-1111-4222-8333-444455556666",
+        "ackRev": 4,
+        "applied": false,
+        "error": "Printer rejected duplex setting: unsupported by driver"
+      }
+    ],
+    "configAckResponse": [
+      {
+        "success": true,
+        "data": {
+          "printerId": "9a8b7c6d-1111-4222-8333-444455556666",
+          "ackRev": 3,
+          "applied": true,
+          "configAckRev": 3,
+          "desiredConfigRev": 3,
+          "idempotentReplay": false
+        }
+      },
+      {
+        "success": true,
+        "data": {
+          "printerId": "9a8b7c6d-1111-4222-8333-444455556666",
+          "ackRev": 4,
+          "applied": false,
+          "configAckRev": 3,
+          "desiredConfigRev": 4,
+          "error": "Printer rejected duplex setting: unsupported by driver",
+          "idempotentReplay": false
         }
       }
     ],
