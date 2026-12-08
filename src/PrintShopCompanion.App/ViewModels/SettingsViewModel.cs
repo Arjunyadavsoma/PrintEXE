@@ -238,10 +238,15 @@ public partial class SettingsViewModel : ObservableObject
 
             // 3) Register/unregister the Startup shortcut (off the UI thread —
             //    shortcut creation shells out to PowerShell with a 5 s wait).
-            await Task.Run(() => _autoStart.SyncFromOptions());
+            //    The service reports its own outcome (helper started, exit
+            //    code, timeout) — surface its sanitized error instead of
+            //    swallowing it (item F).
+            var sync = await Task.Run(() => _autoStart.SyncFromOptions());
+            if (!sync.Success)
+                throw new InvalidOperationException(sync.Error ?? "the Windows Startup shortcut was not updated");
 
-            // 4) AutoStartService swallows its own failures, so verify the
-            //    end state on disk and surface a real error when it diverges.
+            // 4) Belt-and-braces: verify the end state on disk — the helper
+            //    could exit 0 while still failing to write the .lnk.
             if (File.Exists(StartupShortcutPath) != desired)
                 throw new InvalidOperationException("the Windows Startup shortcut was not updated");
         }

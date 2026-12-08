@@ -152,14 +152,28 @@ public sealed class JobProcessor : IQueueController
 
         if (_loopTask is not null)
         {
+            // Bounded wait — if the loop is stuck in an uncancelable
+            // spooler call, give up after 3 seconds.
+            // Item E (shutdown safety): when completion cannot be ESTABLISHED
+            // (timeout, or the bounded wait itself was aborted by the caller's
+            // token), KEEP the task + CTS references instead of nulling them
+            // and disposing the CTS under a still-running loop (its token
+            // registrations are in use; the references are the only handle to
+            // observe completion later). Log loudly: the caller must know the
+            // processor is still running and must not dispose services it uses.
+            var completed = false;
             try
             {
-                // Bounded wait — if the loop is stuck in an uncancelable
-                // spooler call, give up after 3 seconds.
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                await Task.WhenAny(_loopTask, Task.Delay(TimeSpan.FromSeconds(3), linkedCts.Token));
+                completed = await Task.WhenAny(_loopTask, Task.Delay(TimeSpan.FromSeconds(3), linkedCts.Token)) == _loopTask;
             }
-            catch { /* swallow — we're shutting down anyway */ }
+            catch { /* wait aborted — completion NOT established */ }
+            if (!completed)
+            {
+                _logger.LogError(
+                    "JobProcessor loop did NOT exit within the 3s shutdown window — task/CTS references KEPT (loop still running); do not dispose the services it uses until it exits");
+                return;
+            }
         }
 
         _loopCts?.Dispose();
@@ -485,6 +499,17 @@ public sealed class JobProcessor : IQueueController
         }
         _logger.LogInformation("Claimed job {JobId} on printer {Printer}", job.JobId, printerName);
 
+        // 2b. Lease renewal (item H — print reliability): the backend's atomic
+        //     claim sets a 60-second lease; a physical print + spooler
+        //     confirmation routinely runs longer. Without renewal the job
+        //     looks abandoned once the lease lapses and ANOTHER agent can
+        //     re-claim it — the same document printed twice on paper. The
+        //     renewer posts /agents/jobs/{id}/lease/renew every 20s until this
+        //     method exits (using var → disposed on every path: success,
+        //     failure, uncertainty or shutdown cancellation). Renewal failures
+        //     are logged, never fatal — the print is already committed.
+        using var leaseRenewer = JobLeaseRenewer.Start(_backend, job.JobId, _logger, ct);
+
         // 3. Submit to the spooler.
         SpoolSubmission sub;
         try
@@ -502,8 +527,15 @@ public sealed class JobProcessor : IQueueController
             // process deadline — the spooler MAY have accepted the job before
             // the hang, so a retry could DOUBLE-PRINT. Park it as
             // UncertainSpooled and report needs_review (operator resolves).
-            _logger.LogWarning(ex, "Job {JobId}: renderer timed out mid-submission — physical outcome unknown, parking as UncertainSpooled", job.JobId);
-            await _queue.MarkUncertainAsync(job.JobId, ex.Message, ct);
+            // Item C invariant: UncertainSpooled / OutcomeUnknown are skipped
+            // by the guards at the top of ProcessOneAsync and are never
+            // re-dequeued (DequeueAsync only picks Pending / Failed-retry),
+            // so an ambiguous physical print is NEVER retried automatically.
+            _logger.LogWarning(ex, "Job {JobId}: renderer aborted mid-submission — physical outcome unknown, parking as UncertainSpooled", job.JobId);
+            // CancellationToken.None (item E): when the ambiguity was caused by
+            // shutdown cancellation, `ct` is already dead — the local park MUST
+            // still be persisted so the job is not auto-retried after restart.
+            await _queue.MarkUncertainAsync(job.JobId, ex.Message, CancellationToken.None);
             try
             {
                 await _backend.ReportJobStatusAsync(job.JobId, "needs_review", printerName,
@@ -514,6 +546,20 @@ public sealed class JobProcessor : IQueueController
                 _logger.LogWarning(reportEx, "needs_review report for renderer-timeout job {JobId} failed (will surface on next reconciliation)", job.JobId);
             }
             return;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Item E (shutdown safety): cancellation during submission (before
+            // any ambiguity signal — e.g. the download/inspection phase, or a
+            // renderer aborted before its process started) must NOT mark the
+            // job failed: a retryable Failed state invites an automatic retry
+            // → duplicate paper. Leave the job in its current in-flight state
+            // (Downloading/Rendering); on restart ReplayInFlightAsync returns
+            // it to Pending and the backend's claim-skip guard (still
+            // 'printing' from a previous session) parks it as OutcomeUnknown
+            // for operator reconciliation — recovered, never reprinted blind.
+            _logger.LogWarning("Job {JobId}: cancelled by shutdown before submission completed — left in recoverable in-flight state (not failed)", job.JobId);
+            throw;
         }
         catch (Exception ex)
         {

@@ -204,8 +204,17 @@ public sealed class WindowsPrinterService : IPrinterService, ISpoolerMonitor
             var testPdf = await Pdf.TestPagePdf.WriteAsync(
                 Path.Combine(Path.GetTempPath(), "PrintShop", "test-print.pdf"), ct);
             var spoolerId = await _renderer.PrintAsync(testPdf, printerFullName, cancellationToken: ct);
-            _logger.LogInformation("Test print spooled to {Printer} as job #{Id}", printerFullName, spoolerId);
-            return new TestPrintResult { Success = true, SpoolerJobId = spoolerId, Duration = sw.Elapsed };
+            // Item D: the renderer exiting successfully (exit code 0) is NOT
+            // physical-print confirmation. spoolerId 0 = no spooler job id
+            // could be recovered — report success-with-uncertainty (submitted,
+            // unconfirmed) via the pure classifier instead of implying the
+            // test page printed.
+            var result = TestPrintResult.FromSpoolerJobId(spoolerId, sw.Elapsed);
+            if (result.SpoolerConfirmed)
+                _logger.LogInformation("Test print spooled to {Printer} as job #{Id}", printerFullName, spoolerId);
+            else
+                _logger.LogWarning("Test print submitted to {Printer} but no spooler job id could be recovered — physical outcome unconfirmed", printerFullName);
+            return result;
         }
         catch (Exception ex)
         {

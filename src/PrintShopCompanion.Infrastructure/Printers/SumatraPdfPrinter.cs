@@ -92,6 +92,12 @@ public sealed class SumatraPdfPrinter : IPdfRenderer
         };
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start SumatraPDF");
 
+        // Item B (print reliability): the CALLER's cancellation must also kill
+        // the whole SumatraPDF tree. The timeout handler below only fires when
+        // the token was NOT caller-cancelled; without this registration a
+        // shutdown could return from PrintAsync while SumatraPDF kept running
+        // detached and kept submitting the job to the spooler.
+        using var killOnCancel = ct.Register(() => TryKill(p));
         // Phase 6 (integration program): a bounded PROCESS deadline. A hung
         // SumatraPDF previously blocked the single-concurrency JobProcessor
         // forever (the 5-min PrintConfirmTimeout only starts AFTER submission
@@ -110,16 +116,34 @@ public sealed class SumatraPdfPrinter : IPdfRenderer
         {
             await p.WaitForExitAsync(timeoutCts.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            // BOTH expiry paths are ambiguous: the process was STARTED, so the
+            // spooler may already have accepted the job before the kill — a
+            // retry could DOUBLE-PRINT. Kill the entire tree (the ct.Register
+            // above already fires on caller cancellation; this kill covers the
+            // internal timeout, and both are idempotent) and raise the
+            // uncertainty signal. A plain OperationCanceledException would be
+            // caught by JobProcessor's generic handler and mark the job
+            // retryably failed (auto-retry → duplicate paper).
             TryKill(p);
+            var cause = ct.IsCancellationRequested
+                ? "was cancelled (shutdown) mid-print and was killed"
+                : $"did not exit within {processTimeout.TotalSeconds:0}s and was killed";
             throw new SpoolerOutcomeUncertainException(
-                $"SumatraPDF did not exit within {processTimeout.TotalSeconds:0}s and was killed — physical outcome is unknown (job needs operator review)");
+                $"SumatraPDF {cause} — physical outcome is unknown (job needs operator review)");
         }
         var stdout = await stdoutTask;
         var stderr = await stderrTask;
         if (p.ExitCode != 0)
-            throw new InvalidOperationException($"SumatraPDF exited with {p.ExitCode}: {stderr}");
+            // Item C: a nonzero exit code does NOT prove the spooler never saw
+            // the job — the process WAS started, so spooler acceptance is
+            // unknowable (SumatraPDF may have submitted before failing). Raise
+            // the uncertainty signal so CompositePdfRenderer does NOT fall
+            // back to the GDI renderer (which would print the document a
+            // second time) and JobProcessor parks the job for operator review.
+            throw new SpoolerOutcomeUncertainException(
+                $"SumatraPDF started but exited with code {p.ExitCode} — the spooler may already have accepted the job; physical outcome is unknown. stderr: {stderr}");
 
         // Try to parse a SPOOLER_JOB_ID line.
         foreach (var line in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
