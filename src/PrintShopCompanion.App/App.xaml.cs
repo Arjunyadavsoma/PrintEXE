@@ -51,6 +51,18 @@ public partial class App : Application
     private PrinterSyncService? _printerSync;
     private TrayIcon? _tray;
 
+    // ── Phase 7 (CI startup verification): --ci-smoke runs the REAL startup
+    // path (real DI host, real MainWindow, real XAML resource resolution) and
+    // (a) logs structured markers the CI gate asserts on, (b) writes
+    // ci-smoke-result.txt next to the Serilog logs, (c) NEVER opens a modal
+    // dialog — the exact mechanism that let v0.7.15-v0.7.17 pass liveness-only
+    // smoke tests while dead — and (d) shuts itself down gracefully once
+    // MainWindow completes Loaded, or reports RENDER-UNVERIFIED when the
+    // hosted session never completes a WPF render pass (the UIA probe step
+    // then decides). Liveness alone can never pass the pipeline.
+    private bool _ciSmoke;
+    private bool _ciSmokeLoadedConfirmed;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -62,6 +74,7 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
+        _ciSmoke = Array.IndexOf(e.Args, "--ci-smoke") >= 0;
 
         // 2. Configuration.
         var configuration = new ConfigurationBuilder()
@@ -114,11 +127,16 @@ public partial class App : Application
         var auth = _provider.GetRequiredService<AuthSessionState>();
         _link = _provider.GetRequiredService<CloudLink>();
         _processor = _provider.GetRequiredService<JobProcessor>();
+        if (_ciSmoke) Log.Information("=== CI-SMOKE: DI HOST BUILT ===");
 
         DispatcherUnhandledException += (_, args) =>
         {
             Log.Error(args.Exception, "Unhandled UI exception");
             args.Handled = true; // degraded, never dead
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (_ciSmoke) WriteCiSmokeResult("FAIL", "Unhandled non-UI-thread exception: " + args.ExceptionObject);
         };
 
         try
@@ -128,9 +146,13 @@ public partial class App : Application
         catch (Exception ex)
         {
             Log.Fatal(ex, "PrintEXE failed to start");
-            MessageBox.Show(
-                "PrintEXE could not start. The logs are in the logs folder next to the app.",
-                "PrintEXE", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (_ciSmoke) WriteCiSmokeResult("FAIL", "Startup failed: " + ex.Message);
+            if (!_ciSmoke)
+            {
+                MessageBox.Show(
+                    "PrintEXE could not start. The logs are in the logs folder next to the app.",
+                    "PrintEXE", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
             Shutdown(1);
         }
     }
@@ -170,6 +192,11 @@ public partial class App : Application
         _provider.GetRequiredService<ThemeService>().Attach(window);
         _tray = _provider.GetRequiredService<TrayIcon>();
         _tray.Attach(window, _link, _processor);
+        if (_ciSmoke)
+        {
+            window.Loaded += OnCiSmokeMainWindowLoaded;
+            StartCiSmokeRenderWatchdog();
+        }
         window.Show();
 
         // A pairing URI that launched (or was forwarded to) this instance.
@@ -178,6 +205,64 @@ public partial class App : Application
         // The forwarded-activation path: when a second launch hands us its
         // args, this event fires on the already-running instance.
         Activated += (_, _) => ConsumePendingPairingUri();
+        if (_ciSmoke) Log.Information("=== Startup complete ===");
+    }
+
+    // ── Phase 7: CI startup verification (--ci-smoke) ────────────────────
+
+    private void OnCiSmokeMainWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        // The REAL MainWindow completed the WPF Loaded lifecycle: the visual
+        // tree is built, the merged dictionaries applied, bindings evaluated.
+        // This is the strongest startup signal an unattended runner can get —
+        // the v0.7.15 (NavItem) and v0.7.19 (InputField) defect classes both
+        // died before this point, inside XAML resource resolution.
+        _ciSmokeLoadedConfirmed = true;
+        Log.Information("=== CI-SMOKE: MAINWINDOW LOADED ===");
+        WriteCiSmokeResult("PASS", "MainWindow Loaded lifecycle completed; DI host built");
+        // Auto-shutdown after a successful smoke run — the graceful OnExit
+        // path (bounded stops, tray dispose) is exercised as part of the test,
+        // and CI never has to kill a healthy process.
+        Dispatcher.BeginInvoke(new Action(() => Shutdown(0)));
+    }
+
+    private void StartCiSmokeRenderWatchdog()
+    {
+        // GitHub's hosted Windows session does not always complete a WPF
+        // render pass (run 46117422005 evidence): Loaded may never fire. The
+        // honest report is RENDER-UNVERIFIED — the REQUIRED UIA probe step
+        // then verifies real UI interaction; liveness alone can never pass.
+        var watchdog = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(20),
+        };
+        watchdog.Tick += (_, _) =>
+        {
+            watchdog.Stop();
+            if (_ciSmokeLoadedConfirmed) return;
+            Log.Warning("CI-SMOKE: Loaded did not fire within 20s — reporting RENDER-UNVERIFIED (the UIA probe step decides)");
+            WriteCiSmokeResult("RENDER-UNVERIFIED", "Loaded never fired in this session; real UI verification delegated to the UIA probe");
+            Dispatcher.BeginInvoke(new Action(() => Shutdown(0)));
+        };
+        watchdog.Start();
+    }
+
+    private void WriteCiSmokeResult(string status, string detail)
+    {
+        // Semantics (Phase 7.1 review, L1): single result file, LAST WRITER
+        // WINS, deliberately fail-closed — a startup that logged PASS but
+        // crashed later gets overwritten with FAIL, and the CI gate requires
+        // status=PASS plus exit 0, so no late failure can be reported as
+        // success.
+        try
+        {
+            var logDir = SystemDiagnostics.CompanionLogDir();
+            Directory.CreateDirectory(logDir);
+            File.WriteAllText(
+                Path.Combine(logDir, "ci-smoke-result.txt"),
+                $"status={status}\nutc={DateTime.UtcNow:O}\nversion={AppVersion.Short}\n{detail}\n");
+        }
+        catch { /* diagnostics only — never crash the smoke path itself */ }
     }
 
     private void ConsumePendingPairingUri()

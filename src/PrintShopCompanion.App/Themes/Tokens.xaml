@@ -6,6 +6,10 @@
       the brush values. Brand: Printelyx steel blue #334E68 + violet #5B4BC4.
     -->
 
+    <!-- Shared converters (defined once; the audit models the merged
+         dictionaries, per-view local resources are NOT modeled). -->
+    <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
     <!-- Typography: Atkinson Hyperlegible (body), Nunito (headings). -->
     <FontFamily x:Key="Font.Body">pack://application:,,,/Fonts/#Atkinson Hyperlegible</FontFamily>
     <FontFamily x:Key="Font.Heading">pack://application:,,,/Fonts/#Nunito</FontFamily>
