@@ -167,7 +167,9 @@ public sealed class CloudLink
             try
             {
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                completed = await Task.WhenAny(_loop, Task.Delay(TimeSpan.FromSeconds(3), linked.Token)) == _loop;
+                // ConfigureAwait(false): during OnExit the caller (UI thread) blocks
+                // on this task — a context-capturing resumption deadlocks there.
+                completed = await Task.WhenAny(_loop, Task.Delay(TimeSpan.FromSeconds(3), linked.Token)).ConfigureAwait(false) == _loop;
             }
             catch { /* wait aborted — completion NOT established */ }
             if (!completed)

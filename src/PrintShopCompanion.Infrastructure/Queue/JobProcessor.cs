@@ -165,7 +165,9 @@ public sealed class JobProcessor : IQueueController
             try
             {
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                completed = await Task.WhenAny(_loopTask, Task.Delay(TimeSpan.FromSeconds(3), linkedCts.Token)) == _loopTask;
+                // ConfigureAwait(false): during OnExit the caller (UI thread) blocks
+                // on this task — a context-capturing resumption deadlocks there.
+                completed = await Task.WhenAny(_loopTask, Task.Delay(TimeSpan.FromSeconds(3), linkedCts.Token)).ConfigureAwait(false) == _loopTask;
             }
             catch { /* wait aborted — completion NOT established */ }
             if (!completed)
