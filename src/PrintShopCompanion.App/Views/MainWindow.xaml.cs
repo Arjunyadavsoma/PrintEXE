@@ -35,14 +35,9 @@ public partial class MainWindow : Window
         {
             RefreshHeader();
             // The Link page is the landing page until a credential exists.
-            _nav.NavigateTo(_link.State is CloudLink.LinkState.Unpaired
-                ? NavigationService.Link
-                : NavigationService.Status);
-            NavStatus.IsChecked = _nav.Current == NavigationService.Status;
-            NavLink.IsChecked = _nav.Current == NavigationService.Link;
-            NavQueue.IsChecked = _nav.Current == NavigationService.Queue;
-            NavPrinters.IsChecked = _nav.Current == NavigationService.Printers;
-            NavSettings.IsChecked = _nav.Current == NavigationService.Settings;
+            // Setting IsChecked raises Checked -> Nav_Checked -> navigate
+            // (programmatic and user checks navigate identically).
+            (_link.State is CloudLink.LinkState.Unpaired ? NavLink : NavStatus).IsChecked = true;
         };
         var app = App.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<AppOptions>>();
         var tray = App.Services.GetRequiredService<Tray.TrayIcon>();
@@ -50,7 +45,10 @@ public partial class MainWindow : Window
         StripVersion.Text = "v" + AppVersion.Short;
     }
 
-    private void Nav_Click(object sender, RoutedEventArgs e)
+    /// <summary>Checked (not Click): a programmatic check - a keyboard user, a
+    /// binding, or a UI Automation Select() - must navigate exactly like a
+    /// mouse click. The UIA probe drives the shell this way.</summary>
+    private void Nav_Checked(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string tag }) _nav.NavigateTo(tag);
     }

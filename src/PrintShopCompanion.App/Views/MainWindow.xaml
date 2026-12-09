@@ -71,15 +71,15 @@
                     Padding="10,14,10,8">
                 <StackPanel>
                     <RadioButton Style="{StaticResource NavRailItem}" GroupName="nav" x:Name="NavLink"
-                                 Content="Link device" Click="Nav_Click" Tag="link" />
+                                 Content="Link device" Checked="Nav_Checked" Tag="link" />
                     <RadioButton Style="{StaticResource NavRailItem}" GroupName="nav" x:Name="NavStatus"
-                                 IsChecked="True" Content="Status" Click="Nav_Click" Tag="status" />
+                                 IsChecked="True" Content="Status" Checked="Nav_Checked" Tag="status" />
                     <RadioButton Style="{StaticResource NavRailItem}" GroupName="nav" x:Name="NavQueue"
-                                 Content="Print queue" Click="Nav_Click" Tag="queue" />
+                                 Content="Print queue" Checked="Nav_Checked" Tag="queue" />
                     <RadioButton Style="{StaticResource NavRailItem}" GroupName="nav" x:Name="NavPrinters"
-                                 Content="Printers" Click="Nav_Click" Tag="printers" />
+                                 Content="Printers" Checked="Nav_Checked" Tag="printers" />
                     <RadioButton Style="{StaticResource NavRailItem}" GroupName="nav" x:Name="NavSettings"
-                                 Content="Settings" Click="Nav_Click" Tag="settings" />
+                                 Content="Settings" Checked="Nav_Checked" Tag="settings" />
                 </StackPanel>
             </Border>
 
