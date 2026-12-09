@@ -76,17 +76,10 @@ public partial class App : Application
         }
         _ciSmoke = Array.IndexOf(e.Args, "--ci-smoke") >= 0;
 
-        // 2. Configuration.
-        var configuration = new ConfigurationBuilder()
-            .SetBasePath(AppContext.BaseDirectory)
-            .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
-            .AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
-            .Build();
-
-        // 3. Logging (redacted). The log lives where the CI gate and the
-        // shopkeeper's "Open logs" button expect it: CompanionLogDir()
-        // under the roaming data root, file name companion-.log — the
-        // workflow's startup verification greps exactly this pattern.
+        // 2. Logging FIRST (before configuration): a malformed appsettings.json
+        // must fail CLOSED with a LIVE logger — [FTL] diagnostics logged, no
+        // modal dialog, nonzero exit (the fatal-path CI gate asserts exactly
+        // this; a silent unhandled-exception crash fails the fail-closed test).
         var logDir = SystemDiagnostics.CompanionLogDir();
         Directory.CreateDirectory(logDir);
         var logConfig = new LoggerConfiguration()
@@ -101,6 +94,38 @@ public partial class App : Application
             logConfig.WriteTo.EventLog("PrintEXE", restrictedToMinimumLevel: LogEventLevel.Warning);
         Log.Logger = logConfig.CreateLogger();
         Log.Information("PrintEXE v{Version} starting ({Os})", AppVersion.Short, Environment.OSVersion.ToString());
+
+        try
+        {
+            StartupFromConfiguration();
+        }
+        catch (Exception ex)
+        {
+            // Fail closed: fatal diagnostics, no dialog in smoke mode,
+            // nonzero exit. CloseAndFlush so the buffered [FTL] reaches the
+            // file BEFORE the process dies (the file sink batches writes).
+            Log.Fatal(ex, "Startup failed - PrintEXE cannot start");
+            if (_ciSmoke) WriteCiSmokeResult("FAIL", "Startup failed: " + ex.Message);
+            Log.CloseAndFlush();
+            if (!_ciSmoke)
+            {
+                MessageBox.Show(
+                    "PrintEXE could not start. The logs are in the logs folder next to the app.",
+                    "PrintEXE", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            Shutdown(1);
+        }
+    }
+
+    /// <summary>Everything after the logger is alive. A throw here is fatal.</summary>
+    private void StartupFromConfiguration()
+    {
+        // 3. Configuration.
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
+            .AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
+            .Build();
 
         // 4. DI.
         var services = new ServiceCollection();
@@ -139,22 +164,7 @@ public partial class App : Application
             if (_ciSmoke) WriteCiSmokeResult("FAIL", "Unhandled non-UI-thread exception: " + args.ExceptionObject);
         };
 
-        try
-        {
-            StartAsync().GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            Log.Fatal(ex, "PrintEXE failed to start");
-            if (_ciSmoke) WriteCiSmokeResult("FAIL", "Startup failed: " + ex.Message);
-            if (!_ciSmoke)
-            {
-                MessageBox.Show(
-                    "PrintEXE could not start. The logs are in the logs folder next to the app.",
-                    "PrintEXE", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-            Shutdown(1);
-        }
+        StartAsync().GetAwaiter().GetResult();
     }
 
     private async Task StartAsync()
