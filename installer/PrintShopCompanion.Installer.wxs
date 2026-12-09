@@ -37,9 +37,8 @@
         <ComponentGroupRef Id="RuntimeComponents" />
         <ComponentGroupRef Id="ProtocolRegistration" />
       </Feature>
-      <Feature Id="WorkerFeature" Title="Background worker service (optional)" Level="1">
-        <ComponentGroupRef Id="WorkerComponents" />
-      </Feature>
+      <!-- v2.0: WorkerFeature removed — the headless worker host was deleted
+           from this build (one app, one mode). -->
       <!-- v0.7.12: MockBackendFeature removed. PrintShopCompanion.Backend.Mock
            no longer exists — the mock backend was superseded by the ASP.NET
            PrintShopCompanion.Backend web project (a server, not a desktop
@@ -190,22 +189,8 @@
       </Component>
     </ComponentGroup>
 
-    <ComponentGroup Id="WorkerComponents" Directory="INSTALLDIR">
-      <!-- Phase 10: the worker exe itself ships via the AppComponents <Files>
-           glob (same publish dir, avoids duplicate file targets). This group
-           keeps only the service-registration registry stub. NOTE: the
-           service is still NOT actually installed (no service custom action -
-           pre-existing Phase 0-9 state, documented in the report). -->
-      <Component Id="WorkerServiceInstall" Guid="A7F0B7D2-1A7C-4C9E-9B47-7C0F3B6A7D41" KeyPath="yes">
-        <!-- Service install / uninstall is done via a deferred custom action (omitted here). -->
-        <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\PrintShopCompanionWorker">
-          <RegistryValue Type="string" Name="ImagePath" Value="[INSTALLDIR]PrintShopCompanion.Worker.exe" />
-          <RegistryValue Type="integer" Name="Start" Value="2" />
-          <RegistryValue Type="string" Name="Description" Value="Background print-job processor for PrintShop Companion" />
-        </RegistryKey>
-      </Component>
-    </ComponentGroup>
-
+    <!-- v2.0: WorkerComponents removed with the worker host (see the Feature
+         comment above); no service registration ships in this build. -->
     <!-- v0.7.12: MockBackendComponents removed with MockBackendFeature — the
          binary no longer exists (see the Feature comment above). -->
   </Fragment>

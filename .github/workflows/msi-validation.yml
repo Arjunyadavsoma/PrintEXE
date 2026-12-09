@@ -85,13 +85,6 @@ jobs:
             -p:BUILD_VERSION=$ver `
             --no-restore `
             -o publish
-          dotnet restore src/PrintShopCompanion.Worker/PrintShopCompanion.Worker.csproj -r win-x64
-          dotnet publish src/PrintShopCompanion.Worker/PrintShopCompanion.Worker.csproj `
-            -c Release -r win-x64 --self-contained false `
-            -f net10.0-windows `
-            -p:BUILD_VERSION=$ver `
-            --no-restore `
-            -o publish
           # Phase 10: strip PDBs from the publish output - the WiX v5 <Files>
           # glob ships the WHOLE publish dir and has no Exclude attribute.
           Get-ChildItem publish -Recurse -Filter '*.pdb' | Remove-Item -Force

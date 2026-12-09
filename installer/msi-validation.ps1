@@ -44,7 +44,7 @@ $ErrorActionPreference = 'Continue'
 # ---- Constants (mirror the fixed .wxs and LocalStorageLayout.cs) -----------
 $installDir = Join-Path $env:ProgramFiles 'PrintShop\Companion'
 $exePath    = Join-Path $installDir 'PrintShopCompanion.exe'
-$workerPath = Join-Path $installDir 'PrintShopCompanion.Worker.exe'
+# v2.0: the headless worker host was deleted — no Worker.exe ships anymore
 $sumatraPath= Join-Path $installDir 'SumatraPDF.exe'
 $smLnkDir   = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\PrintShop'
 $smLnk      = Join-Path $smLnkDir 'PrintShop Companion.lnk'
@@ -133,7 +133,6 @@ function Uninstall-AnyInstalledProduct {
 # try/catch and record the scenario result.
 function Assert-InstalledLayout([string]$expectVersion) {
     if (-not (Test-Path $exePath)) { throw "PrintShopCompanion.exe missing at $exePath" }
-    if (-not (Test-Path $workerPath)) { throw "PrintShopCompanion.Worker.exe missing" }
     if (-not (Test-Path $sumatraPath)) { throw "SumatraPDF.exe missing (bundled renderer)" }
     if (-not (Test-Path (Join-Path $installDir 'appsettings.json'))) { throw "appsettings.json missing" }
     $dllCount = (Get-ChildItem $installDir -Filter '*.dll' -ErrorAction SilentlyContinue).Count
