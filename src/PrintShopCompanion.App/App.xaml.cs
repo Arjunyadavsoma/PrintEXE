@@ -83,18 +83,18 @@ public partial class App : Application
             .AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
             .Build();
 
-        // 3. Logging (redacted; the layout needs the options, so bind Storage first).
-        var storageOptions = configuration.GetSection(StorageOptions.SectionName).Get<StorageOptions>() ?? new StorageOptions();
-        var logDir = string.IsNullOrWhiteSpace(storageOptions.LogDir)
-            ? Path.Combine(AppContext.BaseDirectory, "logs")
-            : storageOptions.LogDir!;
+        // 3. Logging (redacted). The log lives where the CI gate and the
+        // shopkeeper's "Open logs" button expect it: CompanionLogDir()
+        // under the roaming data root, file name companion-.log — the
+        // workflow's startup verification greps exactly this pattern.
+        var logDir = SystemDiagnostics.CompanionLogDir();
         Directory.CreateDirectory(logDir);
         var logConfig = new LoggerConfiguration()
             .MinimumLevel.Information()
             .Enrich.FromLogContext()
             .Enrich.With(new Infrastructure.Logging.DeviceTokenRedactor())
             .WriteTo.File(
-                Path.Combine(logDir, "printexe-.log"),
+                Path.Combine(logDir, "companion-.log"),
                 rollingInterval: RollingInterval.Day,
                 retainedFileCountLimit: 14);
         if (OperatingSystem.IsWindows())
