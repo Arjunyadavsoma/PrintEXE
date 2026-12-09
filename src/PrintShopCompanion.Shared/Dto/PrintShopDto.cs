@@ -668,6 +668,25 @@ public sealed class AgentJobStatusResponseDto
     public string? Reason { get; init; }
 }
 
+/// <summary>
+/// Wire DTO for POST /api/v1/agents/jobs/{id}/lease/renew response body
+/// ({ leaseExpiresAt, stale?, reason? } — see the SaaS claim-service:
+/// the claim lease is 60s and each renewal extends it by 60s).
+/// </summary>
+public sealed class LeaseRenewResponseDto
+{
+    [JsonPropertyName("leaseExpiresAt")]
+    public DateTimeOffset? LeaseExpiresAt { get; init; }
+
+    /// <summary>True when the renewal was absorbed as a no-op (job state moved
+    /// on, or a newer version write won the race) — not an error.</summary>
+    [JsonPropertyName("stale")]
+    public bool Stale { get; init; }
+
+    [JsonPropertyName("reason")]
+    public string? Reason { get; init; }
+}
+
 /// <summary>Wire DTO for GET /api/v1/sync/pull response body.</summary>
 public sealed class SyncPullResponseDto
 {

@@ -17,7 +17,21 @@ public sealed class AutoStartService
 
     public AutoStartService(IOptionsMonitor<AppOptions> options) => _options = options;
 
-    public void SyncFromOptions()
+    /// <summary>
+    /// Outcome of a startup-shortcut sync (item F): failures are VISIBLE to
+    /// the caller — the Settings page shows the sanitized <see cref="Error"/>
+    /// under the toggle — instead of being swallowed into Debug-only output
+    /// where the shopkeeper never sees them.
+    /// </summary>
+    public sealed record AutoStartResult
+    {
+        public required bool Success { get; init; }
+
+        /// <summary>Sanitized, user-safe failure reason — no paths, no raw exception details.</summary>
+        public string? Error { get; init; }
+    }
+
+    public AutoStartResult SyncFromOptions()
     {
         try
         {
@@ -29,20 +43,25 @@ public sealed class AutoStartService
 
             if (_options.CurrentValue.AutoStartWithWindows)
             {
-                CreateShortcut(shortcutPath, Environment.ProcessPath!, "auto");
+                if (!CreateShortcut(shortcutPath, Environment.ProcessPath!, "auto", out var error))
+                    return new AutoStartResult { Success = false, Error = error ?? "the Windows startup shortcut could not be created" };
             }
             else
             {
                 if (File.Exists(shortcutPath)) File.Delete(shortcutPath);
             }
+            return new AutoStartResult { Success = true };
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            System.Diagnostics.Debug.WriteLine($"AutoStart sync failed: {ex.Message}");
+            // Sanitized on purpose: the result surfaces in the UI — never leak
+            // exception details or filesystem paths to the shopkeeper.
+            System.Diagnostics.Debug.WriteLine("AutoStart sync failed (unexpected exception)");
+            return new AutoStartResult { Success = false, Error = "the Windows Startup folder could not be updated" };
         }
     }
 
-    private static void CreateShortcut(string path, string target, string args)
+    private static bool CreateShortcut(string path, string target, string args, out string? error)
     {
         // Uses the Windows Script Host (WSH) via ProcessStart to create the .lnk.
         // Production build uses IWshRuntimeLibrary directly via COM; for the first
@@ -61,6 +80,30 @@ public sealed class AutoStartService
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        Process.Start(psi)?.WaitForExit(5000);
+        // Item F: check the helper's completion AND exit code, and treat a
+        // timeout as failure (the shortcut's existence is then unknown — the
+        // previous `Process.Start(psi)?.WaitForExit(5000)` ignored all three).
+        using var process = Process.Start(psi);
+        if (process is null)
+        {
+            error = "the shortcut helper (PowerShell) could not be started";
+            return false;
+        }
+        if (!process.WaitForExit(5000))
+        {
+            // The helper hung: the shortcut state is unknown, so kill it and
+            // report failure rather than assuming the .lnk was written.
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch { /* best-effort cleanup of the hung helper */ }
+            error = "the shortcut helper did not finish in time";
+            return false;
+        }
+        if (process.ExitCode != 0)
+        {
+            error = $"the shortcut helper exited with code {process.ExitCode}";
+            return false;
+        }
+        error = null;
+        return true;
     }
 }

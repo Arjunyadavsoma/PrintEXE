@@ -73,6 +73,36 @@ public sealed record TestPrintResult
 {
     public required bool Success { get; init; }
     public string? ErrorMessage { get; init; }
+
+    /// <summary>
+    /// The spooler job id, or null when none could be recovered — a null id
+    /// means the physical outcome is UNCONFIRMED (see <see cref="SpoolerConfirmed"/>).
+    /// </summary>
     public int? SpoolerJobId { get; init; }
+
+    /// <summary>
+    /// True only when the spooler reported a job id for the test page — the
+    /// submission provably reached the Windows spooler. False means the print
+    /// command itself succeeded (e.g. SumatraPDF exit code 0) but no spooler
+    /// job id could be recovered: the test page was SUBMITTED but its physical
+    /// outcome is unconfirmed and must not be reported as "printed
+    /// successfully". A process exit code is not physical-print confirmation.
+    /// </summary>
+    public bool SpoolerConfirmed { get; init; }
+
     public TimeSpan Duration { get; init; }
+
+    /// <summary>
+    /// Pure classification (unit-testable): maps the renderer-returned
+    /// spooler job id to the honest outcome. A non-positive id means
+    /// "submitted but unconfirmed" (SpoolerConfirmed=false, null id) —
+    /// never a fabricated confirmation.
+    /// </summary>
+    public static TestPrintResult FromSpoolerJobId(int spoolerJobId, TimeSpan duration) => new()
+    {
+        Success = true,
+        SpoolerJobId = spoolerJobId > 0 ? spoolerJobId : null,
+        SpoolerConfirmed = spoolerJobId > 0,
+        Duration = duration,
+    };
 }

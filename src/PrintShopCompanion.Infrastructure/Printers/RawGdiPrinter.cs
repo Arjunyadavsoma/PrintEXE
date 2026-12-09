@@ -142,9 +142,16 @@ public sealed class RawGdiPrinter : IPdfRenderer
         using var sk = PDFtoImage.Conversion.ToImage(stream, page: pageIndex);
         using var data = SKImage.FromBitmap(sk).Encode(SKEncodedImageFormat.Png, 100);
         using var ms = new MemoryStream(data.ToArray());
-        var img = Image.FromStream(ms);
-        if (grayscale) img = ToGrayscale(img);
-        images.Add(img);
+        // GDI+ requires the source stream to stay alive for the LIFETIME of
+        // the Image, but `ms` is disposed when this method returns and the
+        // pages are only printed later (PrintAsync disposes them after
+        // printing). Clone into an independent bitmap while the stream is
+        // alive — keeping the stream-backed image caused "A generic error
+        // occurred in GDI+" / garbage output at print time.
+        using (var source = Image.FromStream(ms))
+        {
+            images.Add(grayscale ? ToGrayscale(source) : new Bitmap(source));
+        }
     }
 
     private static Image ToGrayscale(Image source)

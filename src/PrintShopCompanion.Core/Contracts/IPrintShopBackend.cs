@@ -254,6 +254,27 @@ public interface IPrintShopBackend
     /// </summary>
     Task<DownloadedPdf> DownloadPdfAsync(string jobId, Uri pdfUrl, string? expectedSha256, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// POST /api/v1/agents/jobs/{id}/lease/renew — extend the claim lease on a
+    /// job this device is actively working (item H). The SaaS sets a 60-second
+    /// lease on the atomic claim (<c>status:"printing"</c>); a physical print
+    /// that runs longer than that WITHOUT renewal looks abandoned and can be
+    /// re-claimed by another agent (double physical print), so the companion
+    /// renews every ~20s while the job is in flight.
+    /// <para>Response: <see cref="LeaseRenewalResult"/>. <c>Stale:true</c> is a
+    /// benign no-op — the job's state moved on (completed/failed/released) or a
+    /// newer state write won the version race; the caller simply stops renewing.</para>
+    /// <para>Default interface implementation (the same additive pattern as
+    /// <see cref="ReportConfigAckAsync"/>): only the HTTP backend implements
+    /// the real call; pre-existing fakes keep compiling and fail loudly if the
+    /// path is ever hit unexpectedly.</para>
+    /// </summary>
+    Task<LeaseRenewalResult> RenewJobLeaseAsync(
+        string jobId,
+        CancellationToken cancellationToken = default)
+        => throw new NotImplementedException(
+            "RenewJobLeaseAsync (POST /api/v1/agents/jobs/{id}/lease/renew) is not implemented by this backend.");
+
     /// <summary>Revoke (locally) the device token. Clears the in-memory and persisted credentials.</summary>
     Task RevokeDeviceAsync(CancellationToken cancellationToken = default);
 
@@ -314,6 +335,17 @@ public sealed record ReceiptAcknowledgement(
     string? StorageStatus,     // "local_verified" on success
     DateTimeOffset? CloudDeleteAfter,
     bool Skipped,              // true if the receipt was a no-op (already received)
+    string? Reason);
+
+/// <summary>
+/// Result of POST /agents/jobs/{id}/lease/renew. The SaaS claim lease is
+/// 60 seconds; a successful renewal extends it by 60s from the server's now.
+/// <see cref="Stale"/> is a benign no-op (the job's state moved on, or a newer
+/// state write won the version race) — the caller stops renewing, nothing failed.
+/// </summary>
+public sealed record LeaseRenewalResult(
+    DateTimeOffset? LeaseExpiresAt,
+    bool Stale,
     string? Reason);
 
 public sealed record SyncPullResult(
