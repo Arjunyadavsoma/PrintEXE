@@ -1,0 +1,56 @@
+<UserControl x:Class="PrintShopCompanion.App.Views.LinkView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="560" Margin="0,4,0,16">
+            <TextBlock Style="{StaticResource Type.Heading}" Text="Link this PC to your shop" />
+            <TextBlock Style="{StaticResource Type.Muted}"
+                       Text="On the web dashboard open Settings → Devices → Add device. Scan the QR with this PC, or paste the one-time token it shows." />
+
+            <!-- Paired state -->
+            <Border x:Name="PairedCard" Style="{StaticResource Card}" Margin="0,16,0,0" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Type.Sub}" Text="Paired" />
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                        <TextBlock Style="{StaticResource Type.Muted}" Text="Shop: " />
+                        <TextBlock x:Name="PairedShop" Style="{StaticResource Type.Body}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Type.Muted}" Text="Device: " />
+                        <TextBlock x:Name="PairedAgent" Style="{StaticResource Type.Body}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Type.Muted}" Text="Paired at: " />
+                        <TextBlock x:Name="PairedAt" Style="{StaticResource Type.Body}" />
+                    </StackPanel>
+                    <Button x:Name="UnpairButton" Style="{StaticResource Btn.Danger}" Content="Unpair this device"
+                            Margin="0,12,0,0" Click="Unpair_Click" MinWidth="140" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <!-- Unpaired state -->
+            <Border x:Name="PairCard" Style="{StaticResource Card}" Margin="0,16,0,0">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Type.Sub}" Text="Pair with a QR ticket" />
+                    <TextBox x:Name="TicketInput" Style="{StaticResource Input}" Margin="0,8,0,8"
+                             TextChanged="TicketInput_TextChanged" MaxWidth="460" HorizontalAlignment="Left"
+                             Tag="64-hex ticket from the dashboard (printshop://pair link)" />
+                    <Button x:Name="PairTicketButton" Style="{StaticResource Btn.Primary}" Content="Pair with ticket"
+                            Click="PairTicket_Click" MinWidth="150" HorizontalAlignment="Left" />
+
+                    <Separator Margin="0,16,0,16" Background="{DynamicResource Brush.Border}" Height="1" />
+                    <TextBlock Style="{StaticResource Type.Sub}" Text="…or paste a device token" />
+                    <TextBox x:Name="TokenInput" Style="{StaticResource Input}" Margin="0,8,0,8"
+                             TextChanged="TokenInput_TextChanged" MaxWidth="460" HorizontalAlignment="Left" />
+                    <Button x:Name="PairTokenButton" Style="{StaticResource Btn.Primary}" Content="Pair with token"
+                            Click="PairToken_Click" MinWidth="150" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock x:Name="SuccessText" Style="{StaticResource Type.Body}" Foreground="{DynamicResource Brush.Success}"
+                       Margin="0,12,0,0" Visibility="Collapsed" />
+            <TextBlock x:Name="ErrorText" Style="{StaticResource Type.Body}" Foreground="{DynamicResource Brush.Danger}"
+                       Margin="0,12,0,0" Visibility="Collapsed" TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

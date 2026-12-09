@@ -39,7 +39,7 @@ using PrintShopCompanion.Core.Services;
 public sealed class DiagnosticsService
 {
     private readonly IOptionsMonitor<BackendOptions> _backendOpts;
-    private readonly IPrintShopBackend _backend;
+    private readonly ICloudClient _backend;
     private readonly IJobQueue _queue;
     private readonly IQueueDiagnostics? _queueStats;
     private readonly IQueueController? _queueController;
@@ -47,22 +47,20 @@ public sealed class DiagnosticsService
     private readonly LocalStorageLayout _layout;
     private readonly ILogger<DiagnosticsService> _logger;
     private readonly DatabaseRecoveryState? _recovery;
-    private readonly ShopDataStore? _store;
 
     /// <summary>When this service last saw a successful heartbeat (its own check or a prior one).</summary>
     private DateTimeOffset? _lastSuccessfulHeartbeatUtc;
 
     public DiagnosticsService(
         IOptionsMonitor<BackendOptions> backendOpts,
-        IPrintShopBackend backend,
+        ICloudClient backend,
         IJobQueue queue,
         LocalStorageLayout layout,
         ILogger<DiagnosticsService> logger,
         IQueueDiagnostics? queueStats = null,
         IQueueController? queueController = null,
         IPrinterService? printers = null,
-        DatabaseRecoveryState? recovery = null,
-        ShopDataStore? store = null)
+        DatabaseRecoveryState? recovery = null)
     {
         _backendOpts = backendOpts;
         _backend = backend;
@@ -72,7 +70,6 @@ public sealed class DiagnosticsService
         _queueStats = queueStats;
         _queueController = queueController;
         _printers = printers;
-        _store = store;
         // Phase 9: recovery state is DI-optional so unit tests can construct
         // this service without a queue; production gets the DI singleton.
         _recovery = recovery ?? (queue as SqliteJobQueue)?.RecoveryState;
@@ -95,16 +92,11 @@ public sealed class DiagnosticsService
         // the shared store — snapshot order count, last successful sync,
         // realtime/poll state, last error category. Non-secret identifiers
         // only; never tokens or documents.
+        // v2.0: no shop-data sync engine in this build — the snapshot honestly
+        // reports the absent fields (defaults) instead of a deleted store's view.
         try
         {
-            if (_store is not null)
-            {
-                snap.SnapshotOrderCount = _store.Orders.Count;
-                snap.LastSuccessfulSyncUtc = _store.LastSync == DateTimeOffset.MinValue ? null : _store.LastSync;
-                snap.LastSyncErrorCategory = _store.LastSyncError;
-                snap.RealtimeState = _store.RealtimeConnected ? "connected" : "disconnected";
-                snap.RestPollResult = _store.Online ? "ok" : "failed";
-            }
+            snap.RealtimeState = "not applicable (no sync engine in this build)";
         }
         catch (Exception ex)
         {
@@ -283,7 +275,7 @@ public sealed class DiagnosticsService
                 snap.HeartbeatResult = "failed";
                 cloudFailure = ex;
             }
-            catch (BackendConfigurationException ex)
+            catch (BackendMisconfiguredException ex)
             {
                 // 500 AUTH_CONFIGURATION_ERROR — the server's auth is broken.
                 // Reachable: yes. Credential verdict: unknown (never tested).
@@ -368,7 +360,7 @@ public sealed class DiagnosticsService
 
         if (cloudFailure is not null)
         {
-            snap.Errors.Add(cloudFailure is DeviceDisabledException or BackendConfigurationException
+            snap.Errors.Add(cloudFailure is DeviceDisabledException or BackendMisconfiguredException
                 ? "Cloud check failed: " + cloudFailure.Message
                 : "Cloud heartbeat failed: " + cloudFailure.Message);
         }

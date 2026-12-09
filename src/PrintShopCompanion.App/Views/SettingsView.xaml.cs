@@ -1,110 +1,71 @@
 namespace PrintShopCompanion.App.Views;
 
-using System.Diagnostics;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Extensions.DependencyInjection;
+using PrintShopCompanion.App;
 using PrintShopCompanion.App.Services;
 using PrintShopCompanion.App.ViewModels;
-using PrintShopCompanion.Core.Contracts;
+using PrintShopCompanion.Infrastructure.Connection;
 
 public partial class SettingsView : UserControl
 {
-    private readonly IServiceProvider _services;
     private readonly SettingsViewModel _vm;
+    private readonly CloudLink _link;
 
-    public SettingsView(IServiceProvider services)
+    public SettingsView()
     {
         InitializeComponent();
-        _services = services;
-
-        // Match the other screens: the view resolves its own VM from DI and
-        // every label on the page binds to it (the old code-behind hardcoded
-        // x:Name labels, including a stale "v0.4.3" version).
-        _vm = services.GetRequiredService<SettingsViewModel>();
-        DataContext = _vm;
-
-        // After a successful unlink the app must land on the login flow the
-        // same way MainWindow.Logout_Click does. MainWindow is out of scope
-        // for this repair, so replicate the post-sign-out navigation here via
-        // the DI navigation service.
-        _vm.DeviceRevoked += OnDeviceRevoked;
+        _vm = App.Services.GetRequiredService<SettingsViewModel>();
+        _link = App.Services.GetRequiredService<CloudLink>();
+        _vm.PropertyChanged += (_, _) => Dispatcher.Invoke(Refresh);
+        Loaded += Refresh;
+        Refresh(null, null!);
     }
 
-    private void OnDeviceRevoked()
+    private void Refresh(object? sender, RoutedEventArgs e)
     {
-        _services.GetRequiredService<INavigationService>().NavigateTo("Login");
+        AutoStartCheck.IsChecked = _vm.AutoStartWithWindows;
+        TrayCheck.IsChecked = _vm.MinimizeToTrayOnClose;
+        var pref = _vm.ThemePreference;
+        ThemeLight.IsChecked = pref == ThemeService.Light;
+        ThemeDark.IsChecked = pref == ThemeService.Dark;
+        ThemeSystem.IsChecked = pref == ThemeService.System;
+        BackendText.Text = _vm.BackendUrl;
+        AgentText.Text = _link.ShopName is null
+            ? "not paired"
+            : $"{_link.ShopName} · {_link.AgentName}";
+        AutoStartError.Text = _vm.AutoStartError ?? "";
+        AutoStartError.Visibility = string.IsNullOrEmpty(_vm.AutoStartError) ? Visibility.Collapsed : Visibility.Visible;
+        DiagnosticsText.Text = _vm.DiagnosticsMessage ?? _vm.UpdateMessage ?? "";
+        VersionRun.Text = _vm.Version;
     }
 
-    /// <summary>v1.2.0 nav consolidation: the de-navved pages remain one
-    /// click away from Settings — no functionality removed.</summary>
-    private void OpenSyncCenter_Click(object sender, RoutedEventArgs e) =>
-        _services.GetRequiredService<INavigationService>().NavigateTo("SyncCenter");
-
-    private void OpenDiagnostics_Click(object sender, RoutedEventArgs e) =>
-        _services.GetRequiredService<INavigationService>().NavigateTo("Diagnostics");
-
-    private void OpenHelp_Click(object sender, RoutedEventArgs e) =>
-        _services.GetRequiredService<INavigationService>().NavigateTo("Help");
-
-    private void OpenLogs_Click(object sender, RoutedEventArgs e)
+    private void AutoStart_Changed(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "PrintShop", "Companion", "logs");
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-            Process.Start("explorer.exe", dir);
-        }
-        catch { }
+        if (AutoStartCheck.IsChecked is { } v) _vm.AutoStartWithWindows = v;
     }
 
-    private async void SignOut_Click(object sender, RoutedEventArgs e)
+    private void Tray_Changed(object sender, RoutedEventArgs e)
     {
-        // Phase 11 (P1): the previous fire-and-forget sign-out only cleared the
-        // in-memory session - the DPAPI credential file kept the session, so
-        // the next launch auto-restored it and the user appeared signed in
-        // again without ever signing in. Mirrors MainWindow.Logout_Click: the
-        // device pairing token (if present) is deliberately KEPT - pairing is
-        // a device-level grant, not a user session.
-        try
-        {
-            var backend = _services.GetService<IShopBackend>();
-            if (backend != null) await backend.SignOutAsync();
-
-            var store = _services.GetService<ICredentialStore>();
-            if (store != null)
-            {
-                var creds = await store.LoadAsync();
-                var cleared = creds is null
-                    ? new PrintShopCompanion.Core.Models.StoredCredentials { Session = null }
-                    : creds with { Session = null };
-                await store.SaveAsync(cleared);
-            }
-        }
-        catch (Exception ex)
-        {
-            Serilog.Log.Warning(ex, "Settings sign-out: clearing the persisted session failed (non-fatal)");
-        }
-        _services.GetRequiredService<INavigationService>().NavigateTo("Login");
+        if (TrayCheck.IsChecked is { } v) _vm.MinimizeToTrayOnClose = v;
     }
 
-    private void UnlinkDevice_Click(object sender, RoutedEventArgs e)
+    private void Theme_Changed(object sender, RoutedEventArgs e)
     {
-        // A destructive action is never silent — confirm first, then run the
-        // ViewModel's revoke command (server-side DELETE agents/{id} + local
-        // credential clear + sign-out). The view navigates to Login when the
-        // VM raises DeviceRevoked.
-        var confirm = MessageBox.Show(
-            "This device will lose access to new jobs and shop data. Continue?",
-            "Unlink this device",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
-        if (confirm != MessageBoxResult.Yes) return;
-
-        if (_vm.RevokeDeviceCommand.CanExecute(null))
-            _vm.RevokeDeviceCommand.Execute(null);
+        if (sender is FrameworkElement { Tag: string tag }) _vm.ThemePreference = tag;
     }
+
+    private async void RefreshConnection_Click(object sender, RoutedEventArgs e) =>
+        await _link.RequestRealtimeReconnectAsync();
+
+    private async void Unpair_Click(object sender, RoutedEventArgs e)
+    {
+        await _vm.UnpairAsync();
+        Refresh(null, null!);
+    }
+
+    private void Logs_Click(object sender, RoutedEventArgs e) => _vm.OpenLogsFolder();
+
+    private async void Update_Click(object sender, RoutedEventArgs e) => await _vm.CheckUpdatesAsync();
 }

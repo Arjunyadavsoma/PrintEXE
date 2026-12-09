@@ -29,14 +29,14 @@ internal sealed class JobLeaseRenewer : IDisposable
     private static readonly TimeSpan RenewInterval = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan RenewCallTimeout = TimeSpan.FromSeconds(15);
 
-    private readonly IPrintShopBackend _backend;
+    private readonly ICloudClient _backend;
     private readonly string _jobId;
     private readonly ILogger _logger;
     private readonly CancellationTokenSource _cts;
     private readonly Task _loop;
     private int _consecutiveFailures;
 
-    private JobLeaseRenewer(IPrintShopBackend backend, string jobId, ILogger logger, CancellationToken ct)
+    private JobLeaseRenewer(ICloudClient backend, string jobId, ILogger logger, CancellationToken ct)
     {
         _backend = backend;
         _jobId = jobId;
@@ -48,7 +48,7 @@ internal sealed class JobLeaseRenewer : IDisposable
     }
 
     /// <summary>Starts the renewal loop for a freshly claimed job.</summary>
-    public static JobLeaseRenewer Start(IPrintShopBackend backend, string jobId, ILogger logger, CancellationToken ct)
+    public static JobLeaseRenewer Start(ICloudClient backend, string jobId, ILogger logger, CancellationToken ct)
         => new(backend, jobId, logger, ct);
 
     private async Task RunAsync(CancellationToken ct)

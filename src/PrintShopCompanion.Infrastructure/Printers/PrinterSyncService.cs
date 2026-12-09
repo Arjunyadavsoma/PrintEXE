@@ -19,7 +19,7 @@ using PrintShopCompanion.Core.Models;
 public sealed class PrinterSyncService
 {
     private readonly IPrinterService _printers;
-    private readonly IPrintShopBackend _backend;
+    private readonly ICloudClient _backend;
     private readonly ILogger<PrinterSyncService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CancellationTokenRegistration _registration;
@@ -37,7 +37,7 @@ public sealed class PrinterSyncService
 
     public PrinterSyncService(
         IPrinterService printers,
-        IPrintShopBackend backend,
+        ICloudClient backend,
         ILogger<PrinterSyncService> logger)
     {
         _printers = printers;

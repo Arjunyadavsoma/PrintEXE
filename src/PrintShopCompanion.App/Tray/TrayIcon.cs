@@ -1,151 +1,129 @@
 namespace PrintShopCompanion.App.Tray;
 
-using System.Drawing;
+using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using H.NotifyIcon;
-using Microsoft.Extensions.DependencyInjection;
-using PrintShopCompanion.App.Services;
-using PrintShopCompanion.App.Views;
+using PrintShopCompanion.Infrastructure.Connection;
+using PrintShopCompanion.Infrastructure.Queue;
 
 /// <summary>
-/// System-tray icon and context menu. The tray is the primary UI surface
-/// for the shopkeeper — the companion "lives" in the tray and only shows
-/// the full window on demand. The context menu has:
-/// <list type="bullet">
-///   <item>Open Overview</item>
-///   <item>Send a test print</item>
-///   <item>Pause / resume queue</item>
-///   <item>Settings</item>
-///   <item>Quit</item>
-/// </list>
+/// Fresh v2.0 tray icon (replaces the legacy TrayIcon.cs): presence in the
+/// notification area with a context menu (Open / Pause / Resume / Exit),
+/// a balloon when the cloud connection state changes, and hide-to-tray on
+/// close when the shopkeeper chose MinimizeToTrayOnClose.
 /// </summary>
-public sealed class TrayIconHost : IDisposable
+public sealed class TrayIcon : IDisposable
 {
-    private readonly TaskbarIcon _icon;
-    private readonly IServiceProvider _services;
+    private TaskbarIcon? _icon;
+    private Window? _window;
+    private CloudLink? _link;
+    private JobProcessor? _processor;
+    private MenuItem? _pauseItem;
+    private CloudLink.LinkState _lastState = CloudLink.LinkState.Unpaired;
 
-    public TrayIconHost(IServiceProvider services)
+    public void Attach(Window window, CloudLink link, JobProcessor processor)
     {
-        _services = services;
+        _window = window;
+        _link = link;
+        _processor = processor;
+        _link.StateChanged += OnStateChanged;
+
         _icon = new TaskbarIcon
         {
-            Icon = SystemIcons.Application,
-            ToolTipText = "PrintShop Companion",
+            ToolTipText = "PrintEXE",
             Visibility = Visibility.Visible,
-            ContextMenu = BuildMenu(),
-            DoubleClickCommand = new RelayCommand(() =>
-            {
-                var main = _services.GetRequiredService<MainWindow>();
-                main.Activate();
-                main.Show();
-            })
         };
-    }
+        try
+        {
+            // The .ico ships next to the app (csproj None item) — load it
+            // directly; no resource plumbing.
+            var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", "app.ico");
+            if (File.Exists(icoPath))
+                _icon.IconSource = new System.Windows.Media.Imaging.BitmapImage(new Uri(icoPath));
+        }
+        catch { /* the tray shows the default icon; never fatal */ }
 
-    private System.Windows.Controls.ContextMenu BuildMenu()
-    {
-        var menu = new System.Windows.Controls.ContextMenu();
-        menu.Items.Add(new System.Windows.Controls.MenuItem
+        var menu = new ContextMenu();
+        var open = new MenuItem { Header = "Open PrintEXE" };
+        open.Click += (_, _) => ShowWindow();
+        _pauseItem = new MenuItem { Header = "Pause printing" };
+        _pauseItem.Click += async (_, _) => await TogglePauseAsync();
+        var exit = new MenuItem { Header = "Exit" };
+        exit.Click += (_, _) =>
         {
-            Header = "Open Overview",
-            Command = new RelayCommand(() =>
-            {
-                var nav = _services.GetRequiredService<INavigationService>();
-                nav.NavigateTo("Overview");
-                var main = _services.GetRequiredService<MainWindow>();
-                main.Activate(); main.Show();
-            })
-        });
-        menu.Items.Add(new System.Windows.Controls.MenuItem
-        {
-            Header = "Test print…",
-            Command = new RelayCommand(() =>
-            {
-                var nav = _services.GetRequiredService<INavigationService>();
-                nav.NavigateTo("Printers");
-                var main = _services.GetRequiredService<MainWindow>();
-                main.Activate(); main.Show();
-            })
-        });
-        // Decision D-09: the pause item now drives the real queue controller
-        // (IQueueController — the same singleton the remote `pause`/`resume`
-        // commands use). Cooperative semantics: an in-flight job finishes;
-        // new dequeues block until resumed. The header reflects live state.
-        var queueController = _services.GetRequiredService<Core.Contracts.IQueueController>();
-        var pauseItem = new System.Windows.Controls.MenuItem
-        {
-            Header = queueController.IsPaused ? "Resume queue" : "Pause queue",
+            if (_window is not null) _window.Close(); // ShutdownMode=OnMainWindowClose
         };
-        pauseItem.Click += (_, _) =>
+        menu.Items.Add(open);
+        menu.Items.Add(_pauseItem);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(exit);
+        _icon.ContextMenu = menu;
+        _icon.TrayLeftMouseUp += (_, _) => ShowWindow();
+
+        // When the window is closed to tray, keep the app alive.
+        _window.Closing += (_, args) =>
         {
-            if (queueController.IsPaused)
+            if (_toTrayOnClose)
             {
-                queueController.ResumeAsync();
-                pauseItem.Header = "Pause queue";
-            }
-            else
-            {
-                queueController.PauseAsync();
-                pauseItem.Header = "Resume queue";
+                args.Cancel = true;
+                _window.Hide();
             }
         };
-        menu.Items.Add(pauseItem);
-        menu.Items.Add(new System.Windows.Controls.MenuItem
-        {
-            Header = "Diagnostics…",
-            Command = new RelayCommand(() =>
-            {
-                var nav = _services.GetRequiredService<INavigationService>();
-                nav.NavigateTo("Diagnostics");
-                var main = _services.GetRequiredService<MainWindow>();
-                main.Activate(); main.Show();
-            })
-        });
-        menu.Items.Add(new System.Windows.Controls.MenuItem
-        {
-            Header = "Settings…",
-            Command = new RelayCommand(() =>
-            {
-                var nav = _services.GetRequiredService<INavigationService>();
-                nav.NavigateTo("Settings");
-                var main = _services.GetRequiredService<MainWindow>();
-                main.Activate(); main.Show();
-            })
-        });
-        menu.Items.Add(new System.Windows.Controls.Separator());
-        menu.Items.Add(new System.Windows.Controls.MenuItem
-        {
-            Header = "Quit",
-            Command = new RelayCommand(() => System.Windows.Application.Current.Shutdown())
-        });
-        return menu;
     }
 
-    public void Show() => _icon.Visibility = Visibility.Visible;
-    public void Hide() => _icon.Visibility = Visibility.Hidden;
+    private volatile bool _toTrayOnClose;
 
-    /// <summary>Show a balloon notification in the Windows notification area.</summary>
-    public void ShowBalloon(string title, string body, Services.NotificationService.Severity severity)
+    /// <summary>Called by the shell when the close behavior preference changes.</summary>
+    public void SetCloseToTray(bool enabled) => _toTrayOnClose = enabled;
+
+    private void OnStateChanged(CloudLink.LinkState state)
     {
-        // H.NotifyIcon exposes ShowNotification which uses the Win32 NOTIFYICONDATA balloon API.
-        var icon = severity switch
+        if (state == _lastState) return;
+        _lastState = state;
+        var (title, message) = state switch
         {
-            Services.NotificationService.Severity.Success => System.Drawing.SystemIcons.Information,
-            Services.NotificationService.Severity.Warning => System.Drawing.SystemIcons.Warning,
-            Services.NotificationService.Severity.Error => System.Drawing.SystemIcons.Error,
-            _ => System.Drawing.SystemIcons.Information,
+            CloudLink.LinkState.Online => ("PrintEXE is online", "Connected to the shop backend — heartbeat healthy."),
+            CloudLink.LinkState.Offline => ("PrintEXE is offline", "The backend is unreachable; jobs and commands retry in the background."),
+            CloudLink.LinkState.Revoked => ("Device revoked", "This device was revoked on the web dashboard. Re-pair it there."),
+            CloudLink.LinkState.Disabled => ("Device disabled", "A shopkeeper disabled this device on the web dashboard."),
+            _ => (null, null),
         };
-        _icon.ShowNotification(title, body);
+        if (title is null || _icon is null) return;
+        try
+        {
+            // H.NotifyIcon exposes ShowNotification (Win32 NOTIFYICONDATA balloon API).
+            _icon.ShowNotification(title, message!);
+        }
+        catch { /* balloon is best-effort; some shells refuse it */ }
     }
 
-    public void Dispose() => _icon.Dispose();
-}
+    private void ShowWindow()
+    {
+        if (_window is null) return;
+        _window.Show();
+        _window.WindowState = WindowState.Normal;
+        _window.Activate();
+    }
 
-internal sealed class RelayCommand : System.Windows.Input.ICommand
-{
-    private readonly Action _action;
-    public RelayCommand(Action action) => _action = action;
-    public bool CanExecute(object? parameter) => true;
-    public void Execute(object? parameter) => _action();
-    public event EventHandler? CanExecuteChanged { add { } remove { } }
+    private async Task TogglePauseAsync()
+    {
+        if (_processor is null || _pauseItem is null) return;
+        if (_processor.IsPaused)
+        {
+            await _processor.ResumeAsync();
+            _pauseItem.Header = "Pause printing";
+        }
+        else
+        {
+            await _processor.PauseAsync();
+            _pauseItem.Header = "Resume printing";
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_link is not null) _link.StateChanged -= OnStateChanged;
+        _icon?.Dispose();
+    }
 }

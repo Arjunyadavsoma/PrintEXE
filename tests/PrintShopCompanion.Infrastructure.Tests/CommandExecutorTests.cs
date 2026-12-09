@@ -89,8 +89,7 @@ public class CommandExecutorTests
     /// </summary>
     private static CommandExecutor MakeWith(
         FakeBackend backend,
-        PrintShopCompanion.Infrastructure.Sync.SyncEngine? syncEngine = null,
-        PrintShopCompanion.Infrastructure.Backend.SocketIoRealtimeClient? realtime = null)
+        PrintShopCompanion.Infrastructure.Connection.CloudRealtime? realtime = null)
     {
         var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cmdexec-tests", Guid.NewGuid().ToString("N"));
         var layout = new PrintShopCompanion.Infrastructure.Storage.LocalStorageLayout(
@@ -104,7 +103,7 @@ public class CommandExecutorTests
             new FakePrinter(), new FakeQueue(), backend, new FakeQueueController(),
             new FakeOptionsMonitor(new PrinterOptions()), layout,
             new Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandExecutor>(),
-            syncEngine: syncEngine, realtime: realtime);
+            realtime: realtime);
     }
 
     /// <summary>Phase 3 — fake IQueueController for pause/resume command tests.</summary>
@@ -651,18 +650,18 @@ public class CommandExecutorTests
     // ─── Phase C: restart_sync ────────────────────────────────────────────
 
     [Fact]
-    public async Task RestartSync_triggers_a_sync_now_pass()
+    public async Task RestartSync_is_an_explicit_noop_without_a_sync_engine()
     {
-        var backend = new FakeBackend();
-        var exec = MakeWith(backend, syncEngine: NewSyncEngine(backend));
+        // v2.0: this build has no shop-data sync engine — the command's intent
+        // is vacuously satisfied; the result JSON says so explicitly (honest,
+        // visible, never a fabricated restart).
+        var exec = Make(out _, out _, out _, out _);
         var result = await exec.ExecuteAsync(Cmd("c-rs", CommandType.RestartSync), CancellationToken.None);
         result.Status.Should().Be(CommandStatus.Succeeded);
-        // The SyncEngine has no in-place restart entry point — the executor
-        // triggers the existing SyncNowAsync pass (the fake shop backend is
-        // unauthenticated, so the device snapshot path runs and hits the fake).
-        backend.SnapshotCalls.Should().Be(1, "restart_sync triggers the SyncEngine's existing SyncNowAsync pass");
         using var doc = JsonDocument.Parse(result.ResultJson!);
-        doc.RootElement.GetProperty("syncTriggered").GetBoolean().Should().BeTrue();
+        doc.RootElement.GetProperty("restarted").GetBoolean().Should().BeFalse();
+        doc.RootElement.GetProperty("syncTriggered").GetBoolean().Should().BeFalse();
+        doc.RootElement.GetProperty("note").GetString().Should().Contain("no shop-data sync engine");
     }
 
     [Fact]
@@ -675,14 +674,6 @@ public class CommandExecutorTests
         result.Error.Should().Contain("no payload fields");
     }
 
-    /// <summary>Phase C — a REAL SyncEngine over fakes (the engine's SyncNowAsync is what restart_sync triggers).</summary>
-    private static PrintShopCompanion.Infrastructure.Sync.SyncEngine NewSyncEngine(FakeBackend printBackend) =>
-        new(
-            new FakeShopBackend(),
-            printBackend,
-            new FakePendingOpsQueue(),
-            new PrintShopCompanion.Core.Services.ShopDataStore(_ => { }),
-            new Microsoft.Extensions.Logging.Abstractions.NullLogger<PrintShopCompanion.Infrastructure.Sync.SyncEngine>());
 
     // ─── Phase C: refresh_cloud_connection ────────────────────────────────
 
@@ -839,7 +830,7 @@ public class CommandExecutorTests
     /// <summary>Phase C — one recorded config-ack call (printerId, ackRev, applied, error).</summary>
     public sealed record ConfigAckCall(string PrinterId, int AckRev, bool Applied, string? Error);
 
-    private sealed class FakeBackend : IPrintShopBackend
+    private sealed class FakeBackend : ICloudClient
     {
         public Task<PrintShopCompanion.Core.Models.ShopSnapshot> GetShopSnapshotAsync(CancellationToken cancellationToken = default)
         {
@@ -854,9 +845,16 @@ public class CommandExecutorTests
         public int SnapshotCalls;
         /// <summary>Phase C — every ReportConfigAckAsync call, in order.</summary>
         public readonly List<ConfigAckCall> ConfigAcks = new();
-        public Task PairWithDeviceTokenAsync(string deviceToken, CancellationToken ct = default) => Task.CompletedTask;
-        public Task<PairResult> PairWithTicketAsync(string ticket, string deviceName, string? version, string? os, string? printerName, CancellationToken ct = default)
+        public Task<PairResult> PairWithDeviceTokenAsync(string deviceToken, string deviceName, string? version = null, string? os = null, CancellationToken ct = default)
+            => Task.FromResult(new PairResult { AgentId = "a", DeviceToken = deviceToken, ShopId = "shop", ShopName = "Shop" });
+        public Task<PairResult> PairWithTicketAsync(string ticket, string deviceName, string? version = null, string? os = null, string? printerName = null, CancellationToken ct = default)
             => throw new NotImplementedException();
+        public Task<AgentStatus> GetAgentStatusAsync(CancellationToken ct = default)
+            => Task.FromResult(new AgentStatus("a", "n", "shop", "Shop", true, "fresh", DateTimeOffset.UtcNow, null, "0"));
+        public Task<LeaseRenewalResult> RenewJobLeaseAsync(string jobId, CancellationToken ct = default)
+            => Task.FromResult(new LeaseRenewalResult(DateTimeOffset.UtcNow.AddSeconds(60), Stale: false, Reason: null));
+        public string AppVersionText => "0.0.0-test";
+        public void Dispose() { }
         public Task<IReadOnlyList<PendingCommand>> FetchPendingCommandsAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<PendingCommand>>(new List<PendingCommand>());
         public Task<CommandReportResult> ReportCommandStatusAsync(string commandId, string status, string? resultJson, CancellationToken ct = default)
@@ -888,14 +886,8 @@ public class CommandExecutorTests
         public Task<DownloadedPdf> DownloadPdfAsync(string jobId, Uri pdfUrl, string? expectedSha256, CancellationToken ct = default)
             => throw new NotImplementedException();
         public Task RevokeDeviceAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public Task<SyncPullResult> SyncPullAsync(string? cursor, int limit, CancellationToken ct = default)
-            => Task.FromResult(new SyncPullResult(new List<SyncChange>(), null, false));
-        public Task<SyncPushResult> SyncPushAsync(object changes, CancellationToken ct = default)
-            => Task.FromResult(new SyncPushResult(new List<SyncPushResultItem>()));
-        public Task<SyncStatusResult> SyncStatusAsync(CancellationToken ct = default)
-            => Task.FromResult(new SyncStatusResult("dev", "shop", null, null, null, true));
         public Task<ReceiptAcknowledgement> MarkJobReceivedAsync(string jobId, string checksum, long fileSize, DateTimeOffset receivedAt, CancellationToken ct = default)
-            => Task.FromResult(new ReceiptAcknowledgement(jobId, "received", "local_verified", DateTimeOffset.UtcNow, false, null));
+            => Task.FromResult(new ReceiptAcknowledgement(jobId, true, DateTimeOffset.UtcNow.AddMinutes(15), false, null));
     }
 
     private sealed class FakeOptionsMonitor : Microsoft.Extensions.Options.IOptionsMonitor<PrinterOptions>
@@ -907,46 +899,4 @@ public class CommandExecutorTests
         public IDisposable? OnChange(Action<PrinterOptions, string?> listener) => null!;
     }
 
-    /// <summary>
-    /// Phase C — minimal IShopBackend for the REAL SyncEngine fake: never
-    /// authenticated, so SyncNowAsync takes the paired-agent device-snapshot
-    /// path (which is observable through FakeBackend.SnapshotCalls).
-    /// </summary>
-    private sealed class FakeShopBackend : IShopBackend
-    {
-        public bool IsAuthenticated => false;
-        public ShopkeeperUser? CurrentUser => null;
-        public ShopInfo? CurrentShop => null;
-        public Task<ShopSession> LoginAsync(string email, string password, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<ShopSession> RefreshAsync(string refreshToken, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<ShopkeeperUser> GetCurrentUserAsync(CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<ShopInfo> GetShopAsync(CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<ShopInfo> UpdateShopAsync(IDictionary<string, object?> patch, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<(IReadOnlyList<OrderRecord> Orders, int Total)> ListOrdersAsync(OrderStatus? status = null, int limit = 50, int offset = 0, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<OrderRecord> GetOrderAsync(string orderId, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<OrderRecord> UpdateOrderNotesAsync(string orderId, string? notes, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<OrderRecord> StartOrderAsync(string orderId, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<OrderRecord> CompleteOrderAsync(string orderId, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<OrderRecord> CancelOrderAsync(string orderId, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<Stream> DownloadFileAsync(string orderId, string fileId, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<ShopAnalytics> GetAnalyticsAsync(CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<IReadOnlyList<DailyReportRow>> GetDailyReportsAsync(DateOnly from, DateOnly to, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<DeviceToken> RegisterDeviceAsync(string name, string? os = null, string? version = null, string? printerName = null, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<IReadOnlyList<DeviceRegistration>> ListDevicesAsync(CancellationToken ct = default) => throw new NotImplementedException();
-        public Task SetDeviceEnabledAsync(string deviceId, bool isEnabled, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task SignOutAsync(CancellationToken ct = default) => Task.CompletedTask;
-    }
-
-    /// <summary>Phase C — empty pending-ops queue for the REAL SyncEngine fake.</summary>
-    private sealed class FakePendingOpsQueue : PrintShopCompanion.Infrastructure.Sync.IPendingOpsQueue
-    {
-        public int GetPendingCount() => 0;
-        public IReadOnlyList<PrintShopCompanion.Infrastructure.Sync.PendingOp> GetPendingOps(int limit = 10) => new List<PrintShopCompanion.Infrastructure.Sync.PendingOp>();
-        public IReadOnlyList<PrintShopCompanion.Infrastructure.Sync.PendingOp> GetAllOps(int limit = 100) => new List<PrintShopCompanion.Infrastructure.Sync.PendingOp>();
-        public void Enqueue(string operationType, string targetId, object? payload = null) { }
-        public void MarkInFlight(string opId) { }
-        public void MarkCompleted(string opId) { }
-        public void MarkFailed(string opId, string error) { }
-        public void MarkRetry(string opId, string error) { }
-    }
 }

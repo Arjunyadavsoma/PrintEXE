@@ -19,7 +19,7 @@ using Xunit;
 /// <para>The loop-start + shutdown-cancellation behavior is exercised
 /// end-to-end by the durable-command tests' recovery path; here we test the
 /// IQueueController SEMANTICS directly without starting the loop (which
-/// would require faking the full IPrintShopBackend + IPrinterService call
+/// would require faking the full ICloudClient + IPrinterService call
 /// chain). The pause gate's cancellation behavior is covered by the
 /// durable-command tests' RecoverInterrupted path + the loop's
 /// RunAsync(ct) cancellation contract.</para>
@@ -164,14 +164,22 @@ public class JobProcessorPauseResumeTests
         public Task MarkResolvedByOperatorAsync(string jobId, CancellationToken ct = default) => Task.CompletedTask;
     }
 
-    private sealed class FakeBackend : IPrintShopBackend
+    private sealed class FakeBackend : ICloudClient
     {
         public Task<PrintShopCompanion.Core.Models.ShopSnapshot> GetShopSnapshotAsync(CancellationToken cancellationToken = default) => throw new PrintShopCompanion.Core.Contracts.DeviceTokenRejectedException("no device in fake");
         public bool IsAuthenticated => true;
         public ShopInfo? CurrentShop => new() { Id = "s", Name = "S", Slug = "s", BaseUrl = new Uri("https://x"), ApiBasePath = "/api/v1" };
         public DeviceRegistration? CurrentDevice => new() { DeviceId = "d", ShopId = "s", Hostname = "h", OperatingSystem = "os", AppVersion = "0", RegisteredAt = DateTimeOffset.UtcNow, LastSeenAt = DateTimeOffset.UtcNow, Revoked = false };
-        public Task PairWithDeviceTokenAsync(string deviceToken, CancellationToken ct = default) => Task.CompletedTask;
-        public Task<PairResult> PairWithTicketAsync(string ticket, string deviceName, string? version, string? os, string? printerName, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<PairResult> PairWithDeviceTokenAsync(string deviceToken, string deviceName, string? version = null, string? os = null, CancellationToken ct = default)
+            => Task.FromResult(new PairResult { AgentId = "a", DeviceToken = deviceToken, ShopId = "shop", ShopName = "Shop" });
+        public Task<PairResult> PairWithTicketAsync(string ticket, string deviceName, string? version = null, string? os = null, string? printerName = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<AgentStatus> GetAgentStatusAsync(CancellationToken ct = default)
+            => Task.FromResult(new AgentStatus("a", "n", "shop", "Shop", true, "fresh", DateTimeOffset.UtcNow, null, "0"));
+        public Task<LeaseRenewalResult> RenewJobLeaseAsync(string jobId, CancellationToken ct = default)
+            => Task.FromResult(new LeaseRenewalResult(DateTimeOffset.UtcNow.AddSeconds(60), Stale: false, Reason: null));
+        public Task<ConfigAckResult> ReportConfigAckAsync(string printerId, int ackRev, bool applied, string? error = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public string AppVersionText => "0.0.0-test";
+        public void Dispose() { }
         public Task<IReadOnlyList<PendingCommand>> FetchPendingCommandsAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<CommandReportResult> ReportCommandStatusAsync(string commandId, string status, string? resultJson, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<string> ExchangeDeviceTokenForJwtAsync(CancellationToken ct = default) => Task.FromResult("jwt");
@@ -185,9 +193,6 @@ public class JobProcessorPauseResumeTests
         public Task SyncPrintersAsync(System.Collections.Generic.IReadOnlyList<PrintShopCompanion.Core.Models.PrinterInventoryEntry> printers, CancellationToken ct = default) => Task.CompletedTask;
         public Task<ReceiptAcknowledgement> MarkJobReceivedAsync(string jobId, string checksum, long fileSize, DateTimeOffset receivedAt, CancellationToken ct = default) => throw new NotImplementedException();
         public Task LogoutAsync() => Task.CompletedTask;
-        public Task<SyncPullResult> SyncPullAsync(string? cursor, int limit, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<SyncPushResult> SyncPushAsync(object changes, CancellationToken ct = default) => throw new NotImplementedException();
-        public Task<SyncStatusResult> SyncStatusAsync(CancellationToken ct = default) => throw new NotImplementedException();
         public Task<DownloadedPdf> DownloadPdfAsync(string jobId, Uri pdfUrl, string? expectedSha256, CancellationToken ct = default) => throw new NotImplementedException();
         public Task RevokeDeviceAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task RestoreAsync(CancellationToken ct = default) => Task.CompletedTask;

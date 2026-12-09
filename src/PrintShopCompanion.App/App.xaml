@@ -1,33 +1,19 @@
-<Application
-    x:Class="PrintShopCompanion.App.App"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    ShutdownMode="OnExplicitShutdown">
+<Application x:Class="PrintShopCompanion.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnMainWindowClose">
+    <!--
+      PrintEXE v2.0 — from-scratch shell. Two dictionaries only: the token
+      shapes (Tokens.xaml) and the live palette (swapped at runtime by
+      ThemeService; Theme.Light here is just the boot default). StartupUri is
+      intentionally omitted — App.xaml.cs owns the startup sequence
+      (single-instance guard, DI, engine start) before showing the window.
+    -->
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Design tokens (colors, typography, spacing, corner radius) -->
                 <ResourceDictionary Source="Themes/Tokens.xaml" />
-                <!-- Component styles built on the tokens -->
-                <ResourceDictionary Source="Themes/Components.xaml" />
-                <!-- Converters (BoolToVis, InverseBoolToVis, StringToVis, etc.) -->
-                <ResourceDictionary Source="Themes/Converters.xaml" />
-                <!-- Legacy color/theme resources kept for backward compatibility -->
-                <ResourceDictionary Source="Themes/Colors.xaml" />
-                <!-- v0.7.15: Fluent.xaml REMOVED from the merge. It duplicated
-                     every Components.xaml key (Card, StatCard, StatusPill,
-                     PrimaryButton, SecondaryButton, InputField, NavRailItem...)
-                     and, because duplicate keys resolve to the LAST dictionary,
-                     its stale styles silently overrode the component library —
-                     same bug class as the old Light+Dark double merge. No view
-                     references its unique keys (SectionHeading, BodyText-old);
-                     verified before removal. -->
-                <!-- Active theme — ThemeService swaps Light.xaml ↔ Dark.xaml in
-                     place (matched by Source). Only ONE theme dictionary is
-                     merged at a time: previously BOTH were merged, and because
-                     duplicate keys resolve to the LAST dictionary, the "light"
-                     theme silently rendered the dark values. -->
-                <ResourceDictionary Source="Themes/Light.xaml" />
+                <ResourceDictionary Source="Themes/Theme.Light.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

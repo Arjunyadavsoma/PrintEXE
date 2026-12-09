@@ -1,44 +1,50 @@
 namespace PrintShopCompanion.App.Services;
 
+using System.Windows;
+using System.Windows.Controls;
+
 /// <summary>
-/// Simple string-based navigation service with an optional per-navigation
-/// parameter (e.g. the order id when drilling into OrderDetails).
+/// Minimal page navigation of the v2.0 shell — one content frame, five
+/// destinations, code-behind pages (replaces the old reflection-based
+/// NavigationService + 13-page catalog).
 /// </summary>
-public interface INavigationService
+public sealed class NavigationService
 {
-    string CurrentView { get; }
-    /// <summary>The parameter passed to the LAST NavigateTo call (null if none). Consumed by the target page.</summary>
-    object? CurrentParam { get; }
-    event Action? ViewChanged;
-    void NavigateTo(string viewName);
-    void NavigateTo(string viewName, object? param);
-}
+    public const string Link = "link";
+    public const string Status = "status";
+    public const string Queue = "queue";
+    public const string Printers = "printers";
+    public const string Settings = "settings";
 
-public sealed class NavigationService : INavigationService
-{
-    private string _current = "Login";
-    private object? _param;
+    private readonly Dictionary<string, Func<UserControl>> _pages = new(StringComparer.Ordinal);
+    private Frame? _frame;
 
-    public string CurrentView => _current;
-    public object? CurrentParam => _param;
-    public event Action? ViewChanged;
+    public string Current { get; private set; } = Status;
 
-    public void NavigateTo(string viewName)
+    public event Action<string>? Navigated;
+
+    public NavigationService()
     {
-        if (_current == viewName)
-        {
-            // Same view re-requested WITH a new param (e.g. opening a different
-            // order's details from within OrderDetails) must still notify.
-            if (_param is not null) ViewChanged?.Invoke();
-            return;
-        }
-        _current = viewName;
-        ViewChanged?.Invoke();
+        _pages[Link] = () => new Views.LinkView();
+        _pages[Status] = () => new Views.StatusView();
+        _pages[Queue] = () => new Views.QueueView();
+        _pages[Printers] = () => new Views.PrintersView();
+        _pages[Settings] = () => new Views.SettingsView();
     }
 
-    public void NavigateTo(string viewName, object? param)
+    public void Attach(Frame frame)
     {
-        _param = param;
-        NavigateTo(viewName);
+        _frame = frame;
+        NavigateTo(Current);
+    }
+
+    public bool NavigateTo(string destination)
+    {
+        if (!_pages.TryGetValue(destination, out var factory)) return false;
+        if (_frame is null) return false;
+        _frame.Content = factory();
+        Current = destination;
+        Navigated?.Invoke(destination);
+        return true;
     }
 }

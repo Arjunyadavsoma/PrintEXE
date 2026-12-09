@@ -1,143 +1,104 @@
 namespace PrintShopCompanion.App.Services;
 
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using System.Windows;
-using Microsoft.Extensions.Options;
-using PrintShopCompanion.Core.Options;
+using System.Windows.Interop;
+using System.Windows.Media;
 
+/// <summary>
+/// Light/Dark/System theme of the v2.0 shell. Swaps the palette dictionary
+/// at runtime and follows the Windows app theme when the preference is
+/// "system" (dark title bar included, via the immersive DWM API).
+/// </summary>
 public sealed class ThemeService
 {
-    private readonly IOptionsMonitor<AppOptions> _options;
+    public const string Light = "light";
+    public const string Dark = "dark";
+    public const string System = "system";
 
-    // ── System-theme watcher (static: ONE subscription per process) ──
-    // ThemeService is not registered in the DI container (see the Settings
-    // page repair), so SettingsViewModel may construct instances directly.
-    // Several instances each subscribing to the STATIC SystemEvents event
-    // would pile up handlers; instead the first instance arms the watcher
-    // exactly once. Every instance receives the SAME IOptionsMonitor
-    // singleton from DI, so the captured monitor is process-wide state.
-    private static readonly object WatcherGate = new();
-    private static bool _watcherArmed;
-    private static IOptionsMonitor<AppOptions>? _watchedOptions;
+    private const int DwmwaUseImmersiveDarkMode = 20;
 
-    public ThemeService(IOptionsMonitor<AppOptions> options)
+    private string _preference = System;
+    private Window? _window;
+
+    public event Action? ThemeChanged;
+
+    public string Preference
     {
-        _options = options;
-        ArmSystemThemeWatcher();
+        get => _preference;
+        set
+        {
+            _preference = value;
+            Apply();
+        }
     }
 
-    /// <summary>Applies the theme currently described by the bound options.</summary>
-    public void ApplyFromOptions()
-        => Apply(_options.CurrentValue.FollowSystemTheme, _options.CurrentValue.Theme);
-
-    /// <summary>
-    /// Applies an EXPLICIT theme decision immediately. The Settings page calls
-    /// this with the just-toggled in-memory value because <c>IOptionsMonitor</c>
-    /// reloads the per-user override file asynchronously (file watcher) — a
-    /// monitor read immediately after <c>LocalSettingsStore.Set</c> can still
-    /// return the PREVIOUS value, which would visibly apply the wrong theme.
-    /// <para>
-    /// <paramref name="theme"/> is only consulted when
-    /// <paramref name="followSystemTheme"/> is false; null falls back to the
-    /// bound <c>App:Theme</c> option. A <c>"system"</c> value (the default)
-    /// resolves to light, matching the previous behaviour.
-    /// </para>
-    /// </summary>
-    public void Apply(bool followSystemTheme, string? theme = null)
+    public void Attach(Window window)
     {
-        var effective = followSystemTheme
-            ? (IsSystemThemeDark() ? "dark" : "light")
-            : (theme ?? _options.CurrentValue.Theme);
-        SwapThemeDictionary(effective == "dark");
+        _window = window;
+        // Follow the OS theme while the preference is "system".
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        Apply();
     }
 
-    /// <summary>
-    /// Windows personalization: <c>HKCU\Software\Microsoft\Windows\CurrentVersion\
-    /// Themes\Personalize\AppsUseLightTheme</c> (REG_DWORD; 0 = dark mode).
-    /// Returns false (light) when the key is missing or unreadable — e.g. on
-    /// Windows Server — which matches the WPF default palette that Light.xaml
-    /// mirrors.
-    /// </summary>
-    internal static bool IsSystemThemeDark()
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == UserPreferenceCategory.General && _preference == System)
+            Apply();
+    }
+
+    public void Apply()
+    {
+        var effective = _preference switch
+        {
+            Light => Light,
+            Dark => Dark,
+            _ => SystemUsesDark() ? Dark : Light,
+        };
+
+        var dictionaries = Application.Current.Resources.MergedDictionaries;
+        var light = new Uri("Themes/Theme.Light.xaml", UriKind.Relative);
+        var dark = new Uri("Themes/Theme.Dark.xaml", UriKind.Relative);
+        // Remove any existing palette, then append the effective one LAST so
+        // its DynamicResource lookups win.
+        foreach (var uri in new[] { light, dark })
+        {
+            var existing = dictionaries.FirstOrDefault(d =>
+                d.Source is not null && d.Source.OriginalString.EndsWith(
+                    uri.OriginalString, StringComparison.Ordinal));
+            if (existing is not null) dictionaries.Remove(existing);
+        }
+        dictionaries.Add(new ResourceDictionary { Source = effective == Dark ? dark : light });
+
+        if (_window is not null)
+        {
+            var hwnd = new WindowInteropHelper(_window).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                var darkFlag = effective == Dark ? 1 : 0;
+                _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref darkFlag, sizeof(int));
+            }
+        }
+        ThemeChanged?.Invoke();
+    }
+
+    private static bool SystemUsesDark()
     {
         try
         {
             using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
                 @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            if (key?.GetValue("AppsUseLightTheme") is int appsUseLight)
-                return appsUseLight == 0;
+            if (key?.GetValue("AppsUseLightTheme") is int useLight)
+                return useLight == 0;
+            return false;
         }
-        catch { /* registry unavailable — assume light */ }
-        return false;
-    }
-
-    /// <summary>Swap the merged Light.xaml/Dark.xaml dictionary in place.</summary>
-    private static void SwapThemeDictionary(bool isDark)
-    {
-        var app = Application.Current;
-        if (app == null) return;
-        try
+        catch
         {
-            // Swap ONLY the theme dictionary, matched by its Source. The old
-            // implementation replaced MergedDictionaries[0] — which is
-            // Tokens.xaml, the entire design system — nuking every token the
-            // component styles reference. It also left Dark.xaml permanently
-            // merged after Light.xaml, so duplicate keys resolved to the DARK
-            // values even in light mode.
-            var target = new Uri(
-                $"pack://application:,,,/PrintShopCompanion.App;component/Themes/{(isDark ? "Dark" : "Light")}.xaml");
-
-            var dicts = app.Resources.MergedDictionaries;
-            for (var i = 0; i < dicts.Count; i++)
-            {
-                var src = dicts[i].Source;
-                if (src is not null &&
-                    (src.OriginalString.EndsWith("Light.xaml", StringComparison.OrdinalIgnoreCase)
-                     || src.OriginalString.EndsWith("Dark.xaml", StringComparison.OrdinalIgnoreCase)))
-                {
-                    dicts[i] = new ResourceDictionary { Source = target };
-                    return;
-                }
-            }
-
-            // No theme dictionary found (unexpected) — append rather than
-            // clobber the token dictionaries.
-            dicts.Add(new ResourceDictionary { Source = target });
+            return false;
         }
-        catch { }
     }
 
-    /// <summary>Subscribe the process-wide Windows-preference watcher once.</summary>
-    private void ArmSystemThemeWatcher()
-    {
-        lock (WatcherGate)
-        {
-            if (_watcherArmed) return;
-            _watcherArmed = true;
-            _watchedOptions ??= _options;
-        }
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
-    }
-
-    private static void OnSystemPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
-    {
-        // Windows raises General for theme (light/dark) flips. Only react when
-        // the app is configured to follow the system — a fixed theme must not
-        // flicker when the OS changes.
-        if (e.Category != Microsoft.Win32.UserPreferenceCategory.General) return;
-        var options = _watchedOptions;
-        var app = Application.Current;
-        if (options is null || app is null) return;
-        try
-        {
-            if (app.Dispatcher.CheckAccess()) ApplyFromMonitor(options);
-            else app.Dispatcher.Invoke(() => ApplyFromMonitor(options));
-        }
-        catch { /* a theme swap must never crash the app */ }
-    }
-
-    private static void ApplyFromMonitor(IOptionsMonitor<AppOptions> options)
-    {
-        if (!options.CurrentValue.FollowSystemTheme) return;
-        SwapThemeDictionary(IsSystemThemeDark());
-    }
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 }

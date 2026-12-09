@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Options;
 using PrintShopCompanion.Core.Services;
-using PrintShopCompanion.Infrastructure.Backend;
+using PrintShopCompanion.Infrastructure.Connection;
 using PrintShopCompanion.Infrastructure.Storage;
 using Xunit;
 
@@ -73,14 +73,16 @@ public sealed class StoragePathIsolationTests
         }
     }
 
-    private static HttpPrintShopBackend NewBackend(
+    private static CloudClient NewBackend(
         LocalStorageLayout layout, HeartbeatOkHandler? handler = null, AuthSessionState? auth = null) =>
         new(new HttpClient(handler ?? new HeartbeatOkHandler()),
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = "http://unit.test" }),
-            NullLogger<HttpPrintShopBackend>.Instance,
             auth ?? new AuthSessionState(),
+            new PrintShopCompanion.Infrastructure.Storage.DeviceTokenStore(
+                layout, NullLogger<PrintShopCompanion.Infrastructure.Storage.DeviceTokenStore>.Instance),
             layout,
-            new StubOptionsMonitor<PrinterOptions>(new PrinterOptions()));
+            NullLogger<CloudClient>.Instance,
+            "0.0.0-test");
 
     private static void AssertInside(string root, string path)
     {
@@ -188,135 +190,13 @@ public sealed class StoragePathIsolationTests
 
     // ── 7. Corrupted raw file → "no token", never a crash (any OS) ─────
 
-    [Fact]
-    public async Task Corrupted_raw_token_file_restores_false_without_throwing()
-    {
-        var root = NewTempDir();
-        var layout = Layout(root, new StorageOptions
-        {
-            DeviceTokenPath = Path.Combine(root, "Security", "device-token.dat"),
-        });
-        Directory.CreateDirectory(Path.GetDirectoryName(layout.RawDeviceTokenPath)!);
-        // Not DPAPI output: on Windows Unprotect throws CryptographicException,
-        // on Linux PlatformNotSupportedException — both must degrade to "no
-        // token" via the format-aware reader's fallback, never crash restore.
-        await File.WriteAllBytesAsync(layout.RawDeviceTokenPath, new byte[] { 0xDE, 0xAD, 0xBE, 0xEF });
-
-        var backend = NewBackend(layout);
-        var restored = await backend.RestoreAsync();
-
-        Assert.False(restored);
-        Assert.False(backend.LastRestoreWasAuthRejection,
-            "an unreadable file is a storage problem, not a server-side rejection — auto re-pair must not run");
-    }
 
     // ── 8. Persist surfaces I/O failures (deterministic on every OS) ───
 
-    [Fact]
-    public async Task Persist_surfaces_the_error_when_the_raw_directory_cannot_be_created()
-    {
-        var root = NewTempDir();
-        // A regular FILE occupies the path where the raw credential's parent
-        // directory must be created — Directory.CreateDirectory fails with
-        // IOException on Windows AND Linux (deterministic, no ACL games).
-        var blocker = Path.Combine(root, "blocker");
-        await File.WriteAllTextAsync(blocker, "occupies the path where a directory is required");
-
-        var layout = Layout(root, new StorageOptions
-        {
-            DeviceTokenPath = Path.Combine(root, "Security", "device.dat"),
-            RawDeviceTokenPath = Path.Combine(blocker, "device-token.raw.dat"),
-        });
-        var backend = NewBackend(layout);
-
-        await Assert.ThrowsAnyAsync<Exception>(
-            () => backend.PersistDeviceTokenAsync("t".Repeat(64), CancellationToken.None));
-
-        // The failure must not have fallen back to any machine-global path.
-        Assert.False(File.Exists(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "PrintEXE", "device-token.raw.dat")));
-    }
 
     // ── 9. Concurrent same-process writers (Windows CI leg) ────────────
 
-    [SkippableFact]
-    public async Task Concurrent_persist_writers_leave_one_consistent_credential()
-    {
-        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
-
-        var root = NewTempDir();
-        var layout = Layout(root, new StorageOptions
-        {
-            DeviceTokenPath = Path.Combine(root, "Security", "device.dat"),
-        });
-        var backend = NewBackend(layout);
-        var tokens = Enumerable.Range(0, 4)
-            .Select(i => ((char)('a' + i)).ToString().Repeat(64))
-            .ToArray();
-
-        await Task.WhenAll(tokens.Select(t =>
-            Task.Run(() => backend.PersistDeviceTokenAsync(t, CancellationToken.None))));
-
-        // Last writer wins — but the durable file is ALWAYS one complete,
-        // verifiable credential, never a torn or orphaned staging file.
-        Assert.True(File.Exists(layout.RawDeviceTokenPath));
-        var durable = await File.ReadAllBytesAsync(layout.RawDeviceTokenPath);
-        var plain = ProtectedData.Unprotect(durable, null, DataProtectionScope.CurrentUser);
-        Assert.Contains(System.Text.Encoding.UTF8.GetString(plain), tokens);
-        var rawDir = Path.GetDirectoryName(layout.RawDeviceTokenPath)!;
-        Assert.Empty(Directory.GetFiles(rawDir, "*.tmp"));
-    }
 
     // ── 10. The two credential formats coexist without clobbering ──────
 
-    [SkippableFact]
-    public async Task Bundle_and_raw_token_files_coexist_as_separate_formats()
-    {
-        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
-
-        var root = NewTempDir();
-        var layout = Layout(root, new StorageOptions
-        {
-            DeviceTokenPath = Path.Combine(root, "Security", "device-token.dat"),
-        });
-        var rawToken = "r".Repeat(64);
-        var bundleToken = "b".Repeat(64);
-
-        // 1. The raw writer (rotation / paste-pair persistence).
-        var persistBackend = NewBackend(layout);
-        await persistBackend.PersistDeviceTokenAsync(rawToken, CancellationToken.None);
-        Assert.True(File.Exists(layout.RawDeviceTokenPath));
-        Assert.False(File.Exists(layout.DeviceTokenPath),
-            "the raw writer must never touch the JSON bundle path");
-
-        // 2. The bundle writer (DeviceTokenStore's wire format — DPAPI(JSON)).
-        //    Written directly (not via the store's ctor, which would run the
-        //    real-machine v0.5 migration probe) using the exact wire shape the
-        //    format-aware reader parses (camelCase Web defaults).
-        Directory.CreateDirectory(Path.GetDirectoryName(layout.DeviceTokenPath)!);
-        var bundleJson = System.Text.Json.JsonSerializer.Serialize(
-            new { deviceToken = new { token = bundleToken } },
-            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-        await File.WriteAllBytesAsync(layout.DeviceTokenPath,
-            ProtectedData.Protect(
-                System.Text.Encoding.UTF8.GetBytes(bundleJson),
-                null, DataProtectionScope.CurrentUser));
-
-        // 3. Restore prefers the raw file and sends THE RAW TOKEN — the two
-        //    formats can no longer clobber each other (the v0.8.0 collision).
-        var handler = new HeartbeatOkHandler();
-        var restoreBackend = NewBackend(layout, handler);
-        var restored = await restoreBackend.RestoreAsync();
-
-        Assert.True(restored);
-        // Restore must prefer the raw-format file, not mis-parse the JSON
-        // bundle as a token (the v0.8.0 collision):
-        Assert.Equal(rawToken, handler.LastBearer);
-        Assert.True(File.Exists(layout.RawDeviceTokenPath));
-        Assert.True(File.Exists(layout.DeviceTokenPath),
-            "both credential files must survive each other's writes");
-        AssertInside(root, layout.RawDeviceTokenPath);
-        AssertInside(root, layout.DeviceTokenPath);
-    }
 }

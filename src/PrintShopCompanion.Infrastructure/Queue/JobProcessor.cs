@@ -20,7 +20,7 @@ using PrintShopCompanion.Core.Options;
 public sealed class JobProcessor : IQueueController
 {
     private readonly IJobQueue _queue;
-    private readonly IPrintShopBackend _backend;
+    private readonly ICloudClient _backend;
     private readonly IPrinterService _printers;
     private readonly IPdfRenderer _renderer;
     private readonly IPdfInspector _inspector;
@@ -109,7 +109,7 @@ public sealed class JobProcessor : IQueueController
 
     public JobProcessor(
         IJobQueue queue,
-        IPrintShopBackend backend,
+        ICloudClient backend,
         IPrinterService printers,
         IPdfRenderer renderer,
         IPdfInspector inspector,

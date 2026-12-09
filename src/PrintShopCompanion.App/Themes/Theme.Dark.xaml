@@ -1,0 +1,26 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- PrintEXE v2.0 — dark palette. Values only; shapes live in Tokens.xaml. -->
+    <SolidColorBrush x:Key="Brush.Background" Color="#0F1720" />
+    <SolidColorBrush x:Key="Brush.Surface" Color="#1B2937" />
+    <SolidColorBrush x:Key="Brush.Text" Color="#E8EEF4" />
+    <SolidColorBrush x:Key="Brush.TextMuted" Color="#9AABBA" />
+    <SolidColorBrush x:Key="Brush.Border" Color="#2C3E50" />
+    <SolidColorBrush x:Key="Brush.Hover" Color="#243447" />
+
+    <SolidColorBrush x:Key="Brush.Primary" Color="#8FB4D9" />
+    <SolidColorBrush x:Key="Brush.PrimaryFg" Color="#0F1720" />
+    <SolidColorBrush x:Key="Brush.PrimarySoft" Color="#273B50" />
+
+    <SolidColorBrush x:Key="Brush.Accent" Color="#A99CF2" />
+    <SolidColorBrush x:Key="Brush.AccentSoft" Color="#32305C" />
+
+    <SolidColorBrush x:Key="Brush.Success" Color="#6FD3A0" />
+    <SolidColorBrush x:Key="Brush.SuccessSoft" Color="#1D3B2E" />
+    <SolidColorBrush x:Key="Brush.Warning" Color="#E7BC72" />
+    <SolidColorBrush x:Key="Brush.WarningSoft" Color="#423516" />
+    <SolidColorBrush x:Key="Brush.Danger" Color="#F2988F" />
+    <SolidColorBrush x:Key="Brush.DangerSoft" Color="#47231F" />
+
+    <SolidColorBrush x:Key="Brush.Shell.Side" Color="#16212C" />
+</ResourceDictionary>

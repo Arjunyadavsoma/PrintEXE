@@ -1,143 +1,71 @@
-<UserControl
-    x:Class="PrintShopCompanion.App.Views.PrintersView"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    FontFamily="{StaticResource AppFontFamily}">
-
-    <Grid Background="{DynamicResource BackgroundBrush}">
+<UserControl x:Class="PrintShopCompanion.App.Views.PrintersView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Page header -->
-        <Border Grid.Row="0" Style="{StaticResource PageHeader}">
-            <DockPanel Margin="{StaticResource PageMargin}">
-                <StackPanel DockPanel.Dock="Left">
-                    <TextBlock Text="Printers" Style="{StaticResource PageTitleText}"/>
-                    <TextBlock Text="Installed printers on this computer"
-                               Style="{StaticResource PageSubtitleText}"/>
-                </StackPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="Refresh" Click="Refresh_Click" Style="{StaticResource SecondaryButton}"
-                            Margin="0,0,8,0"/>
-                    <Button Content="Test print" Click="TestPrint_Click" Style="{StaticResource PrimaryButton}"/>
-                </StackPanel>
-            </DockPanel>
-        </Border>
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,4,0,10">
+            <TextBlock Style="{StaticResource Type.Heading}" Text="Printers" VerticalAlignment="Center" />
+            <Button Style="{StaticResource Btn.Ghost}" Content="Refresh" Click="Reload_Click"
+                    Margin="16,4,0,0" MinWidth="96" />
+        </StackPanel>
 
-        <!-- Printers list -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="24,20,24,24">
-                <!-- Status line -->
-                <Border Style="{StaticResource Card}" Padding="20,12" Margin="0,0,0,16"
-                        Visibility="{Binding TestStatus, Converter={StaticResource StringToVis}}">
-                    <TextBlock x:Name="StatusText" Text="{Binding TestStatus}" Style="{StaticResource BodyText}"
-                               VerticalAlignment="Center"/>
-                </Border>
-
-                <!-- Section heading -->
-                <TextBlock Text="Available printers" Style="{StaticResource SectionHeadingText}"/>
-
-                <!-- Printer cards — selectable list with native selection
-                     visuals: full border + brand ring on selection/hover. -->
-                <ListView x:Name="PrinterList"
-                          Background="Transparent" BorderThickness="0"
-                          ItemsSource="{Binding Printers}"
-                          SelectedItem="{Binding Selected, Mode=TwoWay}">
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
-                            <Setter Property="Padding" Value="0"/>
-                            <Setter Property="Margin" Value="0,0,0,10"/>
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                            <Setter Property="BorderThickness" Value="0"/>
-                            <Setter Property="Background" Value="Transparent"/>
-                            <Setter Property="Cursor" Value="Hand"/>
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="ListViewItem">
-                                        <Border x:Name="Bd" Background="{DynamicResource SurfaceBrush}"
-                                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                                CornerRadius="{StaticResource CardRadius}">
-                                            <ContentPresenter/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrandBorderBrush}"/>
-                                            </Trigger>
-                                            <Trigger Property="IsSelected" Value="True">
-                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BrandBrush}"/>
-                                                <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
-                                            </Trigger>
-                                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FocusRingBrush}"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate>
-                            <DockPanel Margin="20,16">
-                                <!-- v0.7.17: REAL status dot — was hardcoded green.
-                                     Color follows the spooler-reported state:
-                                     Ready=green, Busy=brand, Error=amber, Offline=red,
-                                     Unknown=gray (mapping in Core.Printers.PrinterStatusMapper). -->
-                                <Border Style="{StaticResource StatusDot}"
-                                        DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,14,0"
-                                        Background="{Binding Status, Converter={StaticResource PrinterStatusBrush}}"
-                                        ToolTip="{Binding StatusText}"/>
-
-                                <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding DisplayName}" Style="{StaticResource CardTitleText}"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                        <TextBlock Text="{Binding StatusText}" FontSize="11.5"
-                                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{Binding FullName}" FontSize="11.5"
-                                                   Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center"
-                                                   Margin="8,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="330"/>
-                                    </StackPanel>
-                                </StackPanel>
-
-                                <!-- Badges -->
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
-                                            HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Border Style="{StaticResource StatusPill}" Background="{DynamicResource BrandSoftBrush}"
-                                            Margin="0,0,6,0" Visibility="{Binding IsDefault, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="Windows default" Style="{StaticResource StatusPillText}"
-                                                   Foreground="{DynamicResource BrandDarkBrush}"/>
-                                    </Border>
-                                    <Border Style="{StaticResource StatusPill}" Background="{DynamicResource BrandBrush}"
-                                            Visibility="{Binding IsSelected, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="Selected" Style="{StaticResource StatusPillText}"
-                                                   Foreground="White"/>
-                                    </Border>
-                                </StackPanel>
-                            </DockPanel>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-
-                <!-- Empty state: names the fix, not just the gap -->
-                <StackPanel HorizontalAlignment="Center" Margin="0,40"
-                            Visibility="{Binding Printers.Count, Converter={StaticResource ZeroToVis}}">
-                    <Border Style="{StaticResource EmptyStateGlyph}" Margin="0,0,0,10">
-                        <TextBlock Text="&#xE749;" FontFamily="{StaticResource IconFontFamily}" FontSize="18"
-                                   Foreground="{DynamicResource BrandDarkBrush}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <TextBlock Text="No printers found" FontSize="13.5" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center"/>
-                    <TextBlock Text="Install at least one Windows printer (Settings → Bluetooth &amp; devices → Printers &amp; scanners), then refresh."
-                               FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
-                               HorizontalAlignment="Center" Margin="0,4,0,0" MaxWidth="380" TextWrapping="Wrap"/>
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Style="{StaticResource Type.Sub}" Text="Test print" />
+                <TextBlock Style="{StaticResource Type.Muted}"
+                           Text="Sends one test page. A green result means the spooler CONFIRMED it; otherwise the submission could not be verified — check the printer physically." />
+                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                    <Button x:Name="TestPrintButton" Style="{StaticResource Btn.Primary}" Content="Print test page"
+                            Click="TestPrint_Click" MinWidth="150" />
+                    <TextBlock x:Name="TestPrintMessage" Style="{StaticResource Type.Body}" Margin="12,0,0,0"
+                               TextWrapping="Wrap" MaxWidth="420" VerticalAlignment="Center" />
                 </StackPanel>
             </StackPanel>
-        </ScrollViewer>
+        </Border>
+
+        <ListBox x:Name="PrinterList" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource Card}" Margin="0,0,0,10" Padding="14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding DisplayName}" Style="{StaticResource Type.Sub}"
+                                               Margin="0,0,10,0" />
+                                    <Border Style="{StaticResource Badge}" Background="{DynamicResource Brush.PrimarySoft}"
+                                            Visibility="{Binding IsDefault, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Style="{StaticResource BadgeText}" Text="default" />
+                                    </Border>
+                                    <Border Style="{StaticResource Badge}" Background="{DynamicResource Brush.WarningSoft}"
+                                            Visibility="{Binding IsOffline, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Style="{StaticResource BadgeText}" Text="offline" Foreground="{DynamicResource Brush.Warning}" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource Type.Mono}" Text="{Binding FullName}"
+                                           Foreground="{DynamicResource Brush.TextMuted}" Margin="0,3,0,0" />
+                                <TextBlock Style="{StaticResource Type.Muted}" Text="{Binding StatusText}" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource Btn.Ghost}" Content="Use as default"
+                                        Click="Select_Click" Tag="{Binding}" Margin="0,0,8,0" />
+                                <Button Style="{StaticResource Btn.Primary}" Content="Test print"
+                                        Click="TestOne_Click" Tag="{Binding}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
     </Grid>
 </UserControl>

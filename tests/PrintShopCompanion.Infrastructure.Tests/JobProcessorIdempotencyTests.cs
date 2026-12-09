@@ -52,7 +52,7 @@ public class JobProcessorIdempotencyTests
         public Task MarkResolvedByOperatorAsync(string jobId, CancellationToken ct = default) { _jobs[jobId].Status = JobStatus.Printed; return Task.CompletedTask; }
     }
 
-    private sealed class FakeBackend : IPrintShopBackend
+    private sealed class FakeBackend : ICloudClient
     {
         public Task<PrintShopCompanion.Core.Models.ShopSnapshot> GetShopSnapshotAsync(CancellationToken cancellationToken = default) => throw new PrintShopCompanion.Core.Contracts.DeviceTokenRejectedException("no device in fake");
         public bool IsAuthenticated => true;
@@ -82,10 +82,19 @@ public class JobProcessorIdempotencyTests
         public bool ReportCalledWithPrinting { get; private set; }
 
         // v0.4.7+ contract — paste-token pairing, JWT exchange, sync endpoints
-        public Task PairWithDeviceTokenAsync(string deviceToken, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<PairResult> PairWithDeviceTokenAsync(string deviceToken, string deviceName, string? version = null, string? os = null, CancellationToken ct = default)
+            => Task.FromResult(new PairResult { AgentId = "a", DeviceToken = deviceToken, ShopId = "shop", ShopName = "Shop" });
         // v1 contract §2 + §6 + §7 — stubs for the new pairing-ticket + command methods.
-        public Task<PairResult> PairWithTicketAsync(string ticket, string deviceName, string? version, string? os, string? printerName, CancellationToken ct = default)
+        public Task<PairResult> PairWithTicketAsync(string ticket, string deviceName, string? version = null, string? os = null, string? printerName = null, CancellationToken ct = default)
             => throw new NotImplementedException();
+        public Task<AgentStatus> GetAgentStatusAsync(CancellationToken ct = default)
+            => Task.FromResult(new AgentStatus("a", "n", "shop", "Shop", true, "fresh", DateTimeOffset.UtcNow, null, "0"));
+        public Task<LeaseRenewalResult> RenewJobLeaseAsync(string jobId, CancellationToken ct = default)
+            => Task.FromResult(new LeaseRenewalResult(DateTimeOffset.UtcNow.AddSeconds(60), Stale: false, Reason: null));
+        public Task<ConfigAckResult> ReportConfigAckAsync(string printerId, int ackRev, bool applied, string? error = null, CancellationToken ct = default)
+            => throw new NotImplementedException();
+        public string AppVersionText => "0.0.0-test";
+        public void Dispose() { }
         public Task<IReadOnlyList<PendingCommand>> FetchPendingCommandsAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<PendingCommand>>(new List<PendingCommand>());
         public Task<CommandReportResult> ReportCommandStatusAsync(string commandId, string status, string? resultJson, CancellationToken ct = default)
@@ -112,14 +121,8 @@ public class JobProcessorIdempotencyTests
         public Task<DownloadedPdf> DownloadPdfAsync(string jobId, Uri pdfUrl, string? expectedSha256, CancellationToken ct = default)
             => Task.FromResult(new DownloadedPdf("test.pdf", "sha", 1));
         public Task RevokeDeviceAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public Task<SyncPullResult> SyncPullAsync(string? cursor, int limit, CancellationToken ct = default)
-            => Task.FromResult(new SyncPullResult(new List<SyncChange>(), NextCursor: null, HasMore: false));
-        public Task<SyncPushResult> SyncPushAsync(object changes, CancellationToken ct = default)
-            => Task.FromResult(new SyncPushResult(new List<SyncPushResultItem>()));
-        public Task<SyncStatusResult> SyncStatusAsync(CancellationToken ct = default)
-            => Task.FromResult(new SyncStatusResult("dev", "shop", null, null, null, true));
         public Task<ReceiptAcknowledgement> MarkJobReceivedAsync(string jobId, string checksum, long fileSize, DateTimeOffset receivedAt, CancellationToken ct = default)
-            => Task.FromResult(new ReceiptAcknowledgement(jobId, "received", "local_verified", DateTimeOffset.UtcNow.AddMinutes(15), Skipped: false, Reason: null));
+            => Task.FromResult(new ReceiptAcknowledgement(jobId, true, DateTimeOffset.UtcNow.AddMinutes(15), Skipped: false, Reason: null));
     }
 
     private sealed class FakePrinter : IPrinterService

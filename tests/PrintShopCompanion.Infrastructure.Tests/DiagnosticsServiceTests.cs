@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
-using PrintShopCompanion.Infrastructure.Backend;
+using PrintShopCompanion.Infrastructure.Connection;
 using PrintShopCompanion.Infrastructure.Diagnostics;
 using PrintShopCompanion.Infrastructure.Queue;
 using PrintShopCompanion.Infrastructure.Storage;
@@ -70,15 +70,19 @@ public sealed class DiagnosticsServiceTests
 
     private DiagnosticsService NewService(string root, string baseUrl, SqliteJobQueue queue)
     {
-        var backend = new HttpPrintShopBackend(
+        var layout = new LocalStorageLayout(
+            Options.Create(HermeticStorageOptions(root)),
+            legacyRootOverride: Path.Combine(root, "legacy"), // legacy path hermetic too — CredentialsStored checks it
+            rootOverride: root); // v0.7.1: named arg — was misused as legacyRootOverride
+        var backend = new CloudClient(
             new HttpClient { BaseAddress = new Uri(baseUrl) },
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = baseUrl }),
-            NullLogger<HttpPrintShopBackend>.Instance,
             _authState,
-            new LocalStorageLayout(
-                Options.Create(HermeticStorageOptions(root)),
-                legacyRootOverride: Path.Combine(root, "legacy"), // legacy path hermetic too — CredentialsStored checks it
-                rootOverride: root)); // v0.7.1: named arg — was misused as legacyRootOverride
+            new PrintShopCompanion.Infrastructure.Storage.DeviceTokenStore(
+                layout, NullLogger<PrintShopCompanion.Infrastructure.Storage.DeviceTokenStore>.Instance),
+            layout,
+            NullLogger<CloudClient>.Instance,
+            "0.0.0-test");
         return new DiagnosticsService(
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = baseUrl }),
             backend,

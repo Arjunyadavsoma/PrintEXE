@@ -2,90 +2,92 @@ namespace PrintShopCompanion.App.ViewModels;
 
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
-using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
+using PrintShopCompanion.Infrastructure.Storage;
+using Microsoft.Extensions.Options;
 
 /// <summary>
-/// Printers screen. Lists all installed Windows printers, lets the shopkeeper
-/// pick one as the default, and run a test print.
+/// Printers page: inventory, default selection (persisted to
+/// appsettings.Local.json via LocalSettingsStore → live reload through
+/// IOptionsMonitor), and the honest three-state test print (PR #6):
+/// submitted-and-confirmed in the spooler vs submitted-but-unconfirmed —
+/// an exit code 0 is never fabricated into a confirmation.
 /// </summary>
-public partial class PrintersViewModel : ObservableObject
+public sealed partial class PrintersViewModel : ObservableObject
 {
-    private readonly IPrinterService _printSvc;
-    private readonly IOptionsMonitor<PrinterOptions> _options;
+    private readonly IPrinterService _printers;
+    private readonly IOptionsMonitor<PrinterOptions> _printerOptions;
 
-    [ObservableProperty]
-    private ObservableCollection<PrinterInfo> _printers = new();
+    public ObservableCollection<PrinterInfo> Inventory { get; } = new();
+    [ObservableProperty] private bool _busy;
+    [ObservableProperty] private string? _testPrintMessage;
+    [ObservableProperty] private bool _testPrintConfirmed;
 
-    [ObservableProperty]
-    private PrinterInfo? _selected;
-
-    [ObservableProperty]
-    private string _testStatus = "";
-
-    [ObservableProperty]
-    private bool _isTestPrinting;
-
-    public PrintersViewModel(IPrinterService printers, IOptionsMonitor<PrinterOptions> options)
+    public PrintersViewModel(IPrinterService printers, IOptionsMonitor<PrinterOptions> printerOptions)
     {
-        _printSvc = printers;
-        _options = options;
-        Refresh();
+        _printers = printers;
+        _printerOptions = printerOptions;
     }
 
-    public void Refresh()
-    {
-        Printers = new ObservableCollection<PrinterInfo>(_printSvc.DiscoverPrinters());
-        Selected = Printers.FirstOrDefault(p => p.IsSelected)
-                ?? Printers.FirstOrDefault(p => p.IsDefault)
-                ?? Printers.FirstOrDefault();
-    }
+    public string? SelectedPrinter => _printerOptions.CurrentValue.SelectedPrinter;
 
-    [RelayCommand]
-    private async Task SelectPrinterAsync()
+    public async Task ReloadAsync()
     {
-        if (Selected is null) return;
-        await _printSvc.SelectPrinterAsync(Selected.FullName);
-        TestStatus = $"Selected {Selected.DisplayName}.";
-    }
-
-    [RelayCommand]
-    public async Task TestPrintAsync()
-    {
-        if (Selected is null) return;
-        IsTestPrinting = true;
-        TestStatus = "Sending test print…";
+        Busy = true;
         try
         {
-            var result = await _printSvc.TestPrintAsync(Selected.FullName);
-            TestStatus = result.Success
-                ? $"Test print sent to {Selected.DisplayName} (spooler job #{result.SpoolerJobId}, {result.Duration.TotalSeconds:F1}s)."
-                : $"Test print failed: {result.ErrorMessage}";
+            var found = _printers.DiscoverPrinters();
+            Inventory.Clear();
+            foreach (var printer in found) Inventory.Add(printer);
+            OnPropertyChanged(nameof(SelectedPrinter));
         }
-        finally { IsTestPrinting = false; }
+        finally { Busy = false; }
     }
 
-    [RelayCommand]
-    private void RefreshList() => Refresh();
-
-    /// <summary>
-    /// v0.7.17: called by the spooler change watcher (via the view, on the
-    /// UI dispatcher) whenever the installed-printer set changes, so the
-    /// list stays current without a manual refresh. The watcher itself
-    /// lives in Infrastructure (SpoolerChangeWatcher) — technique adapted
-    /// from QZ Tray's connections watchdog (see
-    /// docs/research/OPEN_SOURCE_FEATURE_EVIDENCE_MATRIX.md A5).
-    /// </summary>
-    public void RefreshFromSpoolerChange()
+    public void SelectPrinter(PrinterInfo printer)
     {
-        // Preserve the operator's selection across the refresh when the
-        // printer still exists; Refresh() re-selects it via IsSelected.
-        var keep = Selected?.FullName;
-        Refresh();
-        if (keep is not null)
-            Selected = Printers.FirstOrDefault(p => p.FullName == keep) ?? Selected;
+        // Persist to appsettings.Local.json — IOptionsMonitor (reloadOnChange)
+        // picks it up live; the engine reads SelectedPrinter from the same options.
+        LocalSettingsStore.Set("Printer:SelectedPrinter", printer.FullName);
+        OnPropertyChanged(nameof(SelectedPrinter));
+    }
+
+    public async Task TestPrintAsync(PrinterInfo? printer)
+    {
+        if (Busy) return;
+        Busy = true;
+        TestPrintMessage = null; TestPrintConfirmed = false;
+        try
+        {
+            var target = printer?.FullName ?? _printerOptions.CurrentValue.SelectedPrinter;
+            if (string.IsNullOrEmpty(target))
+            {
+                TestPrintMessage = "Select a printer first.";
+                return;
+            }
+            var result = await _printers.TestPrintAsync(target);
+            // PR #6 honest 3-state: success + spooler-confirmed, or submitted
+            // but unconfirmed — an exit code 0 alone is never a confirmation.
+            if (result.Success && result.SpoolerConfirmed)
+            {
+                TestPrintConfirmed = true;
+                TestPrintMessage = $"Test page sent to {target} and confirmed in the spooler (job #{result.SpoolerJobId}).";
+            }
+            else if (result.Success)
+            {
+                TestPrintMessage = $"Test page sent to {target} — could not confirm it in the spooler; check the printer physically.";
+            }
+            else
+            {
+                TestPrintMessage = $"Test print to {target} failed: {result.ErrorMessage ?? "unknown error"}.";
+            }
+        }
+        catch (Exception ex)
+        {
+            TestPrintMessage = $"Test print failed: {ex.Message}";
+        }
+        finally { Busy = false; }
     }
 }

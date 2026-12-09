@@ -8,10 +8,8 @@ using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Contracts;
 using PrintShopCompanion.Core.Models;
 using PrintShopCompanion.Core.Options;
-using PrintShopCompanion.Infrastructure.Backend;  // ThisApp + SocketIoRealtimeClient (same assembly)
 using PrintShopCompanion.Infrastructure.Pdf;
 using PrintShopCompanion.Infrastructure.Storage;
-using PrintShopCompanion.Infrastructure.Sync;
 
 /// <summary>
 /// v1 contract §4 + §8 + Phase F (brief §D) — validates and executes a single
@@ -76,11 +74,10 @@ public sealed class CommandExecutor
 {
     private readonly IPrinterService _printers;
     private readonly IJobQueue _queue;
-    private readonly IPrintShopBackend _backend;
+    private readonly ICloudClient _backend;
     private readonly IQueueController _queueController;   // Phase 3: pause/resume
     private readonly Printers.PrinterSyncService? _printerSync; // Phase 12: §4.4 inventory push
-    private readonly SyncEngine? _syncEngine;             // Phase C: restart_sync
-    private readonly SocketIoRealtimeClient? _realtime;  // Phase C: refresh_cloud_connection
+    private readonly Connection.CloudRealtime? _realtime;    // Phase C: refresh_cloud_connection
     private readonly IOptionsMonitor<PrinterOptions> _printerOpts;
     private readonly LocalStorageLayout _layout;
     private readonly ILogger<CommandExecutor> _logger;
@@ -97,14 +94,13 @@ public sealed class CommandExecutor
     public CommandExecutor(
         IPrinterService printers,
         IJobQueue queue,
-        IPrintShopBackend backend,
+        ICloudClient backend,
         IQueueController queueController,
         IOptionsMonitor<PrinterOptions> printerOpts,
         LocalStorageLayout layout,
         ILogger<CommandExecutor> logger,
         Printers.PrinterSyncService? printerSync = null,
-        SyncEngine? syncEngine = null,
-        SocketIoRealtimeClient? realtime = null)
+        Connection.CloudRealtime? realtime = null)
     {
         _printers = printers;
         _queue = queue;
@@ -117,14 +113,13 @@ public sealed class CommandExecutor
         // Phase C (constructor DI): both are registered singletons in
         // InfrastructureModule, so production always resolves them; optional
         // so unit-test fakes and lean hosts keep compiling.
-        _syncEngine = syncEngine;
         _realtime = realtime;
     }
 
     /// <summary>
     /// Validate + execute a pending command. Returns a structured result that
     /// the poller forwards to the backend via
-    /// <see cref="IPrintShopBackend.ReportCommandStatusAsync"/> with status
+    /// <see cref="ICloudClient.ReportCommandStatusAsync"/> with status
     /// <c>succeeded</c>, <c>failed</c>, or <c>outcome_unknown</c>.
     /// </summary>
     public async Task<CommandExecutionResult> ExecuteAsync(PendingCommand command, CancellationToken ct = default)
@@ -493,8 +488,8 @@ public sealed class CommandExecutor
         var jobs = await _queue.ListAsync(cancellationToken: ct);
         var result = new
         {
-            companionVersion = ThisApp.Version,
-            deviceId = ThisApp.DeviceId.ToString("N"),
+            companionVersion = _backend.AppVersionText,
+            deviceId = _backend.CurrentDevice?.DeviceId ?? "(unpaired)",
             os = Environment.OSVersion.VersionString,
             machineName = Environment.MachineName,
             selectedPrinter = selected?.FullName,
@@ -775,24 +770,15 @@ public sealed class CommandExecutor
         if (parseError is not null)
             return Rejected(command.Id, parseError);
 
-        var syncTriggered = false;
-        if (_syncEngine is not null)
-        {
-            await _syncEngine.SyncNowAsync(ct);
-            syncTriggered = true;
-            _logger.LogInformation("restart_sync {CommandId}: triggered a full SyncNowAsync pass (no in-place restart entry point exists; the 15s loop continues)",
-                command.Id);
-        }
-        else
-        {
-            _logger.LogInformation("restart_sync {CommandId}: no SyncEngine wired into this executor — nothing to restart", command.Id);
-        }
-
+        // v2.0: the shop-data sync engine was removed from this build — there
+        // is nothing to restart. Report an honest, explicit no-op success (the
+        // command's intent is vacuously satisfied; the note makes it visible).
+        _logger.LogInformation("restart_sync {CommandId}: this build has no sync engine — reported as an explicit no-op", command.Id);
         return Succeeded(command.Id, JsonSerializer.Serialize(new
         {
             restarted = false,
-            syncTriggered,
-            note = "SyncEngine has no in-place restart entry point; a full sync-now pass (push pending ops + pull updates) was triggered instead. The periodic sync loop was never stopped.",
+            syncTriggered = false,
+            note = "This PrintEXE build has no shop-data sync engine; there was nothing to restart. Print jobs and commands were never affected.",
         }));
     }
 
@@ -813,9 +799,9 @@ public sealed class CommandExecutor
         var realtimeForced = false;
         if (_realtime is not null)
         {
-            // ForceReconnectAsync swallows its own transport errors (the
-            // socket client's reconnect backoff retries) — it never throws.
-            await _realtime.ForceReconnectAsync();
+            // RequestRealtimeReconnectAsync swallows its own transport errors
+            // (the library's reconnect backoff retries) — it never throws.
+            await _realtime.RequestRealtimeReconnectAsync(ct);
             realtimeForced = true;
             _logger.LogInformation("refresh_cloud_connection {CommandId}: realtime socket force-reconnected", command.Id);
         }
@@ -1356,7 +1342,7 @@ public sealed class CommandExecutor
 
 /// <summary>
 /// Structured result of executing one command. The poller forwards this to
-/// the backend via <see cref="IPrintShopBackend.ReportCommandStatusAsync"/>:
+/// the backend via <see cref="ICloudClient.ReportCommandStatusAsync"/>:
 /// <see cref="Status"/> is <c>succeeded</c> or <c>failed</c>;
 /// <see cref="ResultJson"/> is the structured payload on success;
 /// <see cref="Error"/> is the failure reason on failure.

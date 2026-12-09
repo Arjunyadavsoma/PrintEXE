@@ -3,54 +3,73 @@ namespace PrintShopCompanion.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Contracts;
-using PrintShopCompanion.Infrastructure.Storage;
 using PrintShopCompanion.Core.Options;
-using PrintShopCompanion.Infrastructure.Backend;
-using PrintShopCompanion.Infrastructure.Pairing;
+using PrintShopCompanion.Core.Services;
+using PrintShopCompanion.Infrastructure.Commands;
+using PrintShopCompanion.Infrastructure.Connection;
+using PrintShopCompanion.Infrastructure.Diagnostics;
+using PrintShopCompanion.Infrastructure.Pdf;
 using PrintShopCompanion.Infrastructure.Printers;
-using PrintShopCompanion.Infrastructure.Update;
-using PrintShopCompanion.Infrastructure.Sync;
 using PrintShopCompanion.Infrastructure.Queue;
 using PrintShopCompanion.Infrastructure.Storage;
-using System.Net.Http;
+using PrintShopCompanion.Infrastructure.Update;
 
 /// <summary>
-/// DI registration entry point. Call <c>services.AddPrintShopCompanionInfrastructure()</c>
-/// from the App and the Worker to wire up the backend, queue, printer, and
-/// pairing services.
+/// DI registration entry point of the v2.0 rebuild.
+/// Call <c>services.AddPrintShopCompanionInfrastructure()</c> from the App to
+/// wire up the cloud connection, queue, printers, and pairing services.
+///
+/// <para>v2.0 connection stack (one client, one realtime channel, one link):</para>
+/// <list type="bullet">
+///  <item><see cref="CloudClient"/> — the single agent-protocol client (typed
+///  HTTP client, §14 retry policy, DPAPI-backed credentials).</item>
+///  <item><see cref="CloudRealtime"/> — the authenticated Socket.IO channel.</item>
+///  <item><see cref="CommandJournal"/> — durable in-flight command record
+///  (outcome_unknown on crash, restart-marker evidence for restart_application).</item>
+///  <item><see cref="CommandExecutor"/> — the ported per-type command engine
+///  (v1.3 allowlist, honest result semantics).</item>
+///  <item><see cref="CloudLink"/> — the supervision loop (heartbeat, ingest,
+///  reconciliation) and the single link state machine.</item>
+///  <item><see cref="PairingService"/> — ticket / pasted-token pairing.</item>
+/// </list>
 /// </summary>
 public static class InfrastructureModule
 {
     public static IServiceCollection AddPrintShopCompanionInfrastructure(this IServiceCollection services)
     {
-        // 2026-12-04 crash fix: the SINGLE authoritative, thread-safe
-        // authentication-state store. HttpShopBackend and HttpPrintShopBackend
-        // are TRANSIENT typed HTTP clients (transport lifetime); their session
-        // and device credential now live HERE so every DI resolution —
-        // LinkingService, JobProcessor, SyncEngine, command poller, heartbeat,
-        // the UI — observes the same state at the same moment. Before this,
-        // each instance held its own `_session`/`_token` and the LinkingService
-        // factory (`sp.GetService<IShopBackend>()`) resolved a FRESH instance
-        // whose EnsureAuthenticated() threw "Not signed in" (the 2026-12-04
-        // crash: DeviceLinkViewModel → LinkingService → RegisterDeviceForLink
-        // → SendAuthedAsync → EnsureAuthenticated).
-        services.AddSingleton<PrintShopCompanion.Core.Services.AuthSessionState>();
+        // The SINGLE authoritative, thread-safe authentication-state store.
+        // Every DI resolution — CloudClient, CloudRealtime, CloudLink, the
+        // engine, the UI — observes the same credential at the same moment.
+        services.AddSingleton<AuthSessionState>();
 
-        // v1 contract Appendix C: bind the PrintShop:* section. Where PrintShop
-        // fields are set, they override the historical Backend:* section.
-        // Both sections stay bound; PrintShop wins where present.
+        // v1 contract Appendix C: bind the PrintShop:* section; where PrintShop
+        // fields are set they override the historical Backend:* section.
         services.AddOptions<PrintShopOptions>().BindConfiguration(PrintShopOptions.SectionName);
-        // Apply the PrintShop overrides onto BackendOptions via a post-configure
-        // that can DI-resolve IOptions<PrintShopOptions>.
         services.AddSingleton<IPostConfigureOptions<BackendOptions>, BackendOptionsPostConfigure>();
-        // Shopkeeper backend (JWT-authed) — for the Dashboard, Orders, Analytics, etc.
-        services.AddHttpClient<IShopBackend, HttpShopBackend>((sp, client) =>
+
+        // ─── Storage (must precede the queue: SqliteJobQueue needs QueueKeyStore) ───
+        services.AddSingleton<LocalStorageLayout>();
+        services.AddSingleton<DeviceTokenStore>();
+        services.AddSingleton<Core.Contracts.ICredentialStore>(sp => sp.GetRequiredService<DeviceTokenStore>());
+        services.AddSingleton<QueueKeyStore>();
+        services.AddSingleton<FileRetentionManager>();
+
+        // ─── Durable queue (SQLCipher) ─────────────────────────────────────
+        // Concrete type first, then the interface mapping to the SAME
+        // singleton; the recovery state is ONE process-wide instance shared
+        // by the queue, the processor, diagnostics and the UI.
+        services.AddSingleton<DatabaseRecoveryState>();
+        services.AddSingleton<SqliteJobQueue>();
+        services.AddSingleton<IJobQueue>(sp => sp.GetRequiredService<SqliteJobQueue>());
+
+        // ─── Cloud connection (v2.0) ───────────────────────────────────────
+        services.AddHttpClient<ICloudClient, CloudClient>((sp, client) =>
         {
             var opts = sp.GetRequiredService<IOptionsMonitor<BackendOptions>>().CurrentValue;
             if (opts.BypassTlsVerification)
             {
                 Console.Error.WriteLine(
-                    "[WARNING] TLS verification is BYPASSED. This is for local mock backend testing only. " +
+                    "[WARNING] TLS verification is BYPASSED. This is for local testing only. " +
                     "NEVER enable Backend:BypassTlsVerification in production.");
             }
             client.Timeout = opts.DownloadTimeout;
@@ -58,75 +77,31 @@ public static class InfrastructureModule
         {
             var opts = sp.GetRequiredService<IOptionsMonitor<BackendOptions>>().CurrentValue;
             if (!opts.BypassTlsVerification) return new HttpClientHandler();
+#pragma warning disable S4830 // controlled by an explicit, loud configuration flag
             return new HttpClientHandler
             {
                 ServerCertificateCustomValidationCallback = (_, _, _, _) => true
             };
+#pragma warning restore S4830
         });
 
-        // Print-agent backend (device-token-authed) — for the background print engine.
-        services.AddHttpClient<IPrintShopBackend, HttpPrintShopBackend>((sp, client) =>
-        {
-            var opts = sp.GetRequiredService<IOptionsMonitor<BackendOptions>>().CurrentValue;
-            client.Timeout = opts.DownloadTimeout;
-        }).ConfigurePrimaryHttpMessageHandler(sp =>
-        {
-            var opts = sp.GetRequiredService<IOptionsMonitor<BackendOptions>>().CurrentValue;
-            if (!opts.BypassTlsVerification) return new HttpClientHandler();
-            return new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = (_, _, _, _) => true
-            };
-        });
+        services.AddSingleton<CloudRealtime>();
+        services.AddSingleton<CommandJournal>();
+        services.AddSingleton<CommandExecutor>();
+        services.AddSingleton<CloudLink>();
+        services.AddSingleton<PairingService>();
 
-        // Credential store — DPAPI-encrypted, holds the shopkeeper session + device token.
-        services.AddSingleton<ICredentialStore, DeviceTokenStore>();
-
-        // v0.5: Local storage layout + SQLCipher key store + file retention manager.
-        // These must be registered BEFORE SqliteJobQueue because SqliteJobQueue
-        // depends on QueueKeyStore for its encryption key.
-        services.AddSingleton<LocalStorageLayout>();
-        services.AddSingleton<QueueKeyStore>();
-        services.AddSingleton<FileRetentionManager>();
-
-        // v0.7.4 fix: register the CONCRETE type first, then map the interface
-        // to the SAME singleton. DurableCommandStore (and any future consumer)
-        // takes SqliteJobQueue by its concrete type — with only the interface
-        // registration, GetRequiredService<SqliteJobQueue>() threw
-        // "Unable to resolve service for type 'SqliteJobQueue' while attempting
-        // to activate 'DurableCommandStore'", which killed StartCloudConnection
-        // (Socket.IO realtime + heartbeat timer + command poller never started;
-        // the server marked the device offline 30s later). Mirrors the
-        // JobProcessor/IQueueController pattern below.
-        // Phase 9 (F-1): ONE recovery state shared by the queue, the job
-        // processor, diagnostics and the UI — recovery outcome is visible
-        // everywhere and the repeat guard is process-wide.
-        services.AddSingleton<DatabaseRecoveryState>();
-        services.AddSingleton<SqliteJobQueue>();
-        services.AddSingleton<IJobQueue>(sp => sp.GetRequiredService<SqliteJobQueue>());
-
-        // Realtime (Socket.IO + HTTP poll fallback)
-        services.AddHttpClient<HttpFallbackPoller>();
-        services.AddSingleton<SocketIoRealtimeClient>();
-        services.AddSingleton<HttpFallbackPoller>();
-
-        // Pairing — kept for backward compat with the v0.1 magic-link flow.
-        // The v0.2 shopkeeper app uses email+password login via IShopBackend.LoginAsync,
-        // but the magic-link flow is still wired so existing paired devices continue to work.
-        services.AddSingleton<IPairingService, MagicLinkPairingService>();
-
-        // Printers — SumatraPDF (primary, bundled .exe) + raw GDI fallback (ESC/POS / label printers).
-        // The composite takes a name → renderer map so the whole printer engine stays
-        // platform-neutral: on the neutral net10.0 build only Sumatra exists; the windows
-        // TFM additionally registers the raw-GDI fallback and the spooler integration.
+        // ─── Printers ──────────────────────────────────────────────────────
+        // SumatraPDF primary; raw GDI fallback (ESC/POS / label printers) on
+        // the windows TFM only — the neutral net10.0 build has no GDI.
         services.AddSingleton<SumatraPdfPrinter>();
 #if WINDOWS
         services.AddSingleton<RawGdiPrinter>();
         services.AddSingleton<IPrinterService, WindowsPrinterService>();
-        // Phase 12 (guide §4.4/§11.4): printer inventory feed for the SaaS
-        // dispatcher gate + the spooler-change watcher that re-triggers it.
+        // The inventory feed for the SaaS dispatcher gate + the spooler
+        // watcher that re-triggers it.
         services.AddSingleton<SpoolerChangeWatcher>();
-        services.AddSingleton<Printers.PrinterSyncService>();
+        services.AddSingleton<PrinterSyncService>();
 #endif
         services.AddSingleton<IPdfRenderer>(sp =>
         {
@@ -143,42 +118,19 @@ public static class InfrastructureModule
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CompositePdfRenderer>>());
         });
 
-        // Managed PDF inspection (decision D-04) — validates documents before
-        // they are claimed and spooled. Platform-neutral: PDFium runs on any OS.
-        services.AddSingleton<Core.Contracts.IPdfInspector, Pdf.PdfDocumentInspector>();
+        // Managed PDF inspection (decision D-04) — a document is never claimed
+        // or spooled before it passes structural inspection.
+        services.AddSingleton<Core.Contracts.IPdfInspector, PdfDocumentInspector>();
 
-        // Job processor (started by the App or Worker; not hosted automatically here).
-        // Phase 3: also exposed as IQueueController so the CommandExecutor can
-        // drive pause/resume without a DI cycle. Both registrations resolve to
-        // the SAME singleton instance (the factory returns the JobProcessor).
+        // ─── Job processor ─────────────────────────────────────────────────
+        // Started by the App; also exposed as IQueueController so the
+        // CommandExecutor can drive pause/resume without a DI cycle.
         services.AddSingleton<JobProcessor>();
         services.AddSingleton<Core.Contracts.IQueueController>(sp => sp.GetRequiredService<JobProcessor>());
 
-        // v1 contract §4 — remote command executor + poller + dedup store.
-        // Phase 3 (brief §7): the in-memory LRU (CommandDedupStore) is kept as a
-        // fast-path cache; the DurableCommandStore (SQLite, shares the queue DB)
-        // is the durable guarantee against re-execution after restart.
-        services.AddSingleton<Commands.CommandDedupStore>();
-        services.AddSingleton<Commands.DurableCommandStore>();
-        services.AddSingleton<Commands.CommandExecutor>();
-        services.AddSingleton<Commands.CommandPoller>();
-
-        // Auto-update — checks GitHub releases for newer versions
+        // ─── Diagnostics + auto-update ─────────────────────────────────────
+        services.AddSingleton<DiagnosticsService>();
         services.AddHttpClient<IUpdateService, GitHubUpdateService>();
-
-        // Sync engine — pushes pending ops, pulls updates
-        services.AddSingleton<IPendingOpsQueue, SqlitePendingOpsQueue>();
-        services.AddSingleton<SyncEngine>();
-
-        // Diagnostics — v1.0.2 fix: this registration was MISSING (the
-        // Diagnostics page resolved DiagnosticsService via
-        // GetRequiredService and threw "Cannot resolve service" at runtime —
-        // the whole diagnostics surface was dead, exactly when the
-        // 2026-12-01 production incident needed it). Optional constructor
-        // dependencies (queue stats/controller, printers, recovery state,
-        // ShopDataStore) resolve to null when not registered (the Worker has
-        // no UI store) — the service degrades, never throws.
-        services.AddSingleton<Diagnostics.DiagnosticsService>();
 
         return services;
     }
@@ -218,4 +170,3 @@ internal sealed class BackendOptionsPostConfigure : IPostConfigureOptions<Backen
         }
     }
 }
-

@@ -1,173 +1,200 @@
-<ResourceDictionary
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!--
+      PrintEXE v2.0 design tokens — from-scratch theme (replaces the six
+      legacy dictionaries). One palette source of truth; Light/Dark only swap
+      the brush values. Brand: Printelyx steel blue #334E68 + violet #5B4BC4.
+    -->
 
-    <!-- ====================================================================
-         PRINTSHOP COMPANION DESIGN SYSTEM — PRINTEXE BRAND EDITION
-         Centralized design tokens. Use these everywhere; do not hardcode
-         colors, fonts, sizes, or spacing in views.
+    <!-- Typography: Atkinson Hyperlegible (body), Nunito (headings). -->
+    <FontFamily x:Key="Font.Body">pack://application:,,,/Fonts/#Atkinson Hyperlegible</FontFamily>
+    <FontFamily x:Key="Font.Heading">pack://application:,,,/Fonts/#Nunito</FontFamily>
 
-         Color palette (v1.0.4 — PrintEXE desktop identity: steel-blue primary
-         + violet accent; steel-tinted neutrals; semantic status colors):
-           Brand      334E68 (Steel Blue) primary actions, brand identity
-                                        (white text: 9.0:1 — WCAG AAA)
-           Accent     5B4BC4 (Violet)     hover/pressed + focus ring —
-                                        the accent moment of the identity
-           Dark       2A3F55 (deep steel) pressed/selected text on soft
-           Soft       D9E2EC (steel tint) soft brand fill, selected rows
-           Softer     F0F4F9             active nav item background
-           Info       334E68 / D9E2EC    in-flight/paid states (steel)
-           Success    16A34A / DCFCE7    Leaf Deep / Leaf Soft (ready)
-           Warning    D97706 / FEF3C7    Sun Deep / sun soft (awaiting)
-           Danger     DC2626 / FEE2E2    deep coral / Coral Soft
-           Border     E2E8F0 (Outline)   card borders, divider lines
-           Surface    FFFFFF             cards, panels
-           Background F8FAFC (Surface)   page background
-           TextPrimary 0F172A (Ink)      headings
-           TextBody   334155             body text
-           TextMuted  64748B             secondary text
-           TextSubtle 94A3B8 (Ink Subtle) captions, micro labels
+    <sys:Double xmlns:sys="clr-namespace:System;assembly=mscorlib" x:Key="Space.1">4</sys:Double>
+    <sys:Double xmlns:sys="clr-namespace:System;assembly=mscorlib" x:Key="Space.2">8</sys:Double>
+    <sys:Double xmlns:sys="clr-namespace:System;assembly=mscorlib" x:Key="Space.3">12</sys:Double>
+    <sys:Double xmlns:sys="clr-namespace:System;assembly=mscorlib" x:Key="Space.4">16</sys:Double>
+    <sys:Double xmlns:sys="clr-namespace:System;assembly=mscorlib" x:Key="Space.6">24</sys:Double>
+    <CornerRadius x:Key="Corner.Md">8</CornerRadius>
+    <CornerRadius x:Key="Corner.Pill">999</CornerRadius>
+    <Thickness x:Key="Pad.Card">16</Thickness>
 
-         Typography (Skylearn, bundled under Fonts/ as OFL-licensed TTFs):
-           Body   Atkinson Hyperlegible — dyslexia-friendly letterforms,
-                  the spec's non-negotiable body face (Regular 400 + Bold 700).
-           Display Nunito — the spec's licensed fallback for Hubot Sans,
-                  rounded terminals (Regular/SemiBold/Bold/ExtraBold).
-           Mono   Cascadia Mono / Consolas — native Windows mono voice.
-           Segoe UI Variable remains in every fallback chain so headless
-           test hosts and font-load failures render identically.
-    ==================================================================== -->
+    <!-- ─── Type styles ─────────────────────────────────────────────── -->
+    <Style x:Key="Type.Heading" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Heading}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+    <Style x:Key="Type.Sub" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Heading}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontSize" Value="15" />
+    </Style>
+    <Style x:Key="Type.Body" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Body}" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style x:Key="Type.Muted" TargetType="TextBlock" BasedOn="{StaticResource Type.Body}">
+        <Setter Property="Opacity" Value="0.7" />
+    </Style>
+    <Style x:Key="Type.Mono" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Consolas, monospace" />
+        <Setter Property="FontSize" Value="12.5" />
+    </Style>
 
-    <!-- ==================== COLORS ==================== -->
-    <Color x:Key="BrandColor">#334E68</Color>
-    <Color x:Key="BrandAccentColor">#5B4BC4</Color>
-    <Color x:Key="BrandDarkColor">#2A3F55</Color>
-    <Color x:Key="BrandSoftColor">#D9E2EC</Color>
-    <Color x:Key="BrandSofterColor">#F0F4F9</Color>
-    <Color x:Key="BrandBorderColor">#B7C9DA</Color>
-    <Color x:Key="SurfaceColor">#FFFFFF</Color>
-    <Color x:Key="BackgroundColor">#F8FAFC</Color>
-    <Color x:Key="BorderColor">#E2E8F0</Color>
-    <Color x:Key="BorderSoftColor">#EEF2F7</Color>
-    <Color x:Key="TextPrimaryColor">#0F172A</Color>
-    <Color x:Key="TextBodyColor">#334155</Color>
-    <Color x:Key="TextMutedColor">#64748B</Color>
-    <Color x:Key="TextSubtleColor">#94A3B8</Color>
-    <Color x:Key="SuccessColor">#16A34A</Color>
-    <Color x:Key="SuccessSoftColor">#DCFCE7</Color>
-    <Color x:Key="SuccessBorderColor">#86EFAC</Color>
-    <Color x:Key="WarningColor">#D97706</Color>
-    <Color x:Key="WarningSoftColor">#FEF3C7</Color>
-    <Color x:Key="WarningBorderColor">#FCD34D</Color>
-    <Color x:Key="WarningForegroundColor">#92400E</Color>
-    <Color x:Key="DangerColor">#DC2626</Color>
-    <Color x:Key="DangerSoftColor">#FEE2E2</Color>
-    <Color x:Key="DangerBorderColor">#FCA5A5</Color>
-    <Color x:Key="InfoColor">#334E68</Color>
-    <Color x:Key="InfoSoftColor">#D9E2EC</Color>
-    <Color x:Key="InfoBorderColor">#B7C9DA</Color>
+    <!-- ─── Card ─────────────────────────────────────────────────────── -->
+    <Style x:Key="Card" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Brush.Surface}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource Corner.Md}" />
+        <Setter Property="Padding" Value="{StaticResource Pad.Card}" />
+    </Style>
 
-    <SolidColorBrush x:Key="BrandBrush" Color="{StaticResource BrandColor}" />
-    <SolidColorBrush x:Key="BrandAccentBrush" Color="{StaticResource BrandAccentColor}" />
-    <SolidColorBrush x:Key="BrandDarkBrush" Color="{StaticResource BrandDarkColor}" />
-    <SolidColorBrush x:Key="BrandSoftBrush" Color="{StaticResource BrandSoftColor}" />
-    <SolidColorBrush x:Key="BrandSofterBrush" Color="{StaticResource BrandSofterColor}" />
-    <SolidColorBrush x:Key="BrandBorderBrush" Color="{StaticResource BrandBorderColor}" />
-    <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}" />
-    <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource BackgroundColor}" />
-    <SolidColorBrush x:Key="BorderBrush" Color="{StaticResource BorderColor}" />
-    <SolidColorBrush x:Key="BorderSoftBrush" Color="{StaticResource BorderSoftColor}" />
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}" />
-    <SolidColorBrush x:Key="TextBodyBrush" Color="{StaticResource TextBodyColor}" />
-    <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}" />
-    <SolidColorBrush x:Key="TextSubtleBrush" Color="{StaticResource TextSubtleColor}" />
-    <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource SuccessColor}" />
-    <SolidColorBrush x:Key="SuccessSoftBrush" Color="{StaticResource SuccessSoftColor}" />
-    <SolidColorBrush x:Key="SuccessBorderBrush" Color="{StaticResource SuccessBorderColor}" />
-    <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource WarningColor}" />
-    <SolidColorBrush x:Key="WarningSoftBrush" Color="{StaticResource WarningSoftColor}" />
-    <SolidColorBrush x:Key="WarningBorderBrush" Color="{StaticResource WarningBorderColor}" />
-    <SolidColorBrush x:Key="WarningForegroundBrush" Color="{StaticResource WarningForegroundColor}" />
-    <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}" />
-    <SolidColorBrush x:Key="DangerSoftBrush" Color="{StaticResource DangerSoftColor}" />
-    <SolidColorBrush x:Key="DangerBorderBrush" Color="{StaticResource DangerBorderColor}" />
-    <SolidColorBrush x:Key="InfoBrush" Color="{StaticResource InfoColor}" />
-    <SolidColorBrush x:Key="InfoSoftBrush" Color="{StaticResource InfoSoftColor}" />
-    <SolidColorBrush x:Key="InfoBorderBrush" Color="{StaticResource InfoBorderColor}" />
+    <!-- ─── Buttons ──────────────────────────────────────────────────── -->
+    <Style x:Key="Btn.Primary" TargetType="Button">
+        <Setter Property="Background" Value="{DynamicResource Brush.Primary}" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.PrimaryFg}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="14,8" />
+        <Setter Property="FontFamily" Value="{StaticResource Font.Heading}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                            CornerRadius="{StaticResource Corner.Md}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.88" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.75" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
-    <!-- ==================== TYPOGRAPHY ==================== -->
-    <!-- SKYLEARn typography — bundled OFL fonts (Fonts/*.ttf, Resource
-         build action). Body = Atkinson Hyperlegible (dyslexia-friendly,
-         spec mandate); Display = Nunito (the spec's Hubot Sans fallback,
-         rounded terminals). Segoe UI Variable stays in every chain so
-         headless CI hosts and any font-load failure render identically. -->
-    <FontFamily x:Key="AppFontFamily">Fonts/#Atkinson Hyperlegible, Segoe UI Variable Display, Segoe UI Variable, Segoe UI, sans-serif</FontFamily>
-    <FontFamily x:Key="DisplayFontFamily">Fonts/#Nunito, Fonts/#Atkinson Hyperlegible, Segoe UI Variable Display, Segoe UI, sans-serif</FontFamily>
-    <FontFamily x:Key="MonoFontFamily">Cascadia Mono, Consolas, monospace</FontFamily>
+    <Style x:Key="Btn.Ghost" TargetType="Button" BasedOn="{StaticResource Btn.Primary}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.Primary}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{StaticResource Corner.Md}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{DynamicResource Brush.Hover}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
-    <sys:Double x:Key="FontSizeDisplay">22</sys:Double>
-    <sys:Double x:Key="FontSizeH1">16</sys:Double>
-    <sys:Double x:Key="FontSizeH2">14</sys:Double>
-    <sys:Double x:Key="FontSizeBody">13</sys:Double>
-    <sys:Double x:Key="FontSizeSmall">12</sys:Double>
-    <sys:Double x:Key="FontSizeMicro">11</sys:Double>
-    <sys:Double x:Key="FontSizeTiny">10</sys:Double>
+    <Style x:Key="Btn.Danger" TargetType="Button" BasedOn="{StaticResource Btn.Ghost}">
+        <Setter Property="Foreground" Value="{DynamicResource Brush.Danger}" />
+    </Style>
 
-    <!-- v0.7.15 state colors — the interaction-state vocabulary every
-         component needs (Operate doctrine: hover, focus, disabled are
-         first-class, not afterthoughts). Hover = brand at 8% over surface;
-         focus ring = brand; disabled = 40% body text on soft border. -->
-    <Color x:Key="HoverOverlayColor">#14000000</Color>
-    <Color x:Key="PressedOverlayColor">#28000000</Color>
-    <Color x:Key="FocusRingColor">#5B4BC4</Color>
-    <Color x:Key="DisabledTextColor">#9CA3AF</Color>
-    <SolidColorBrush x:Key="HoverOverlayBrush" Color="{StaticResource HoverOverlayColor}" />
-    <SolidColorBrush x:Key="PressedOverlayBrush" Color="{StaticResource PressedOverlayColor}" />
-    <SolidColorBrush x:Key="FocusRingBrush" Color="{StaticResource FocusRingColor}" />
-    <SolidColorBrush x:Key="DisabledTextBrush" Color="{StaticResource DisabledTextColor}" />
-    <!-- Skeleton shimmer base (loading states) -->
-    <Color x:Key="SkeletonBaseColor">#EEF0F3</Color>
-    <Color x:Key="SkeletonShineColor">#F8F9FB</Color>
-    <SolidColorBrush x:Key="SkeletonBaseBrush" Color="{StaticResource SkeletonBaseColor}" />
-    <SolidColorBrush x:Key="SkeletonShineBrush" Color="{StaticResource SkeletonShineColor}" />
-    <!-- Table header surface — second neutral layer for panels/bars -->
-    <Color x:Key="SubsurfaceColor">#F1F5F9</Color>
-    <SolidColorBrush x:Key="SubsurfaceBrush" Color="{StaticResource SubsurfaceColor}" />
+    <!-- ─── Inputs ───────────────────────────────────────────────────── -->
+    <Style x:Key="Input" TargetType="TextBox">
+        <Setter Property="Background" Value="{DynamicResource Brush.Surface}" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="FontFamily" Value="{StaticResource Font.Body}" />
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="CaretBrush" Value="{DynamicResource Brush.Text}" />
+        <Setter Property="SelectionBrush" Value="{DynamicResource Brush.AccentSoft}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{StaticResource Corner.Md}" Padding="{TemplateBinding Padding}">
+                        <ScrollViewer x:Name="PART_ContentHost" Margin="0" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Brush.Accent}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
-    <!-- ==================== SPACING ==================== -->
-    <Thickness x:Key="SpaceXS">4,4,4,4</Thickness>
-    <Thickness x:Key="SpaceSM">8,8,8,8</Thickness>
-    <Thickness x:Key="SpaceMD">12,12,12,12</Thickness>
-    <Thickness x:Key="SpaceLG">16,16,16,16</Thickness>
-    <Thickness x:Key="SpaceXL">20,20,20,20</Thickness>
-    <Thickness x:Key="SpaceXXL">24,24,24,24</Thickness>
+    <!-- ─── Nav rail item ────────────────────────────────────────────── -->
+    <Style x:Key="NavRailItem" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource Brush.TextMuted}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="14,10" />
+        <Setter Property="FontSize" Value="13.5" />
+        <Setter Property="FontFamily" Value="{StaticResource Font.Heading}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                            CornerRadius="{StaticResource Corner.Md}" Padding="{TemplateBinding Padding}"
+                            Margin="6,2">
+                        <ContentPresenter VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{DynamicResource Brush.Hover}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{DynamicResource Brush.Primary}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.PrimaryFg}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
-    <!-- Page-level margin (header + content) -->
-    <Thickness x:Key="PageMargin">24,18</Thickness>
-    <!-- Card padding -->
-    <Thickness x:Key="CardPadding">20,16</Thickness>
-    <!-- List row vertical padding -->
-    <Thickness x:Key="ListRowPadding">12,12,12,12</Thickness>
-    <!-- Button padding -->
-    <Thickness x:Key="ButtonPadding">16,9,16,9</Thickness>
-    <Thickness x:Key="PrimaryButtonPadding">20,10,20,10</Thickness>
+    <!-- ─── Badge pill (job/state chips) ─────────────────────────────── -->
+    <Style x:Key="Badge" TargetType="Border">
+        <Setter Property="CornerRadius" Value="{StaticResource Corner.Pill}" />
+        <Setter Property="Padding" Value="10,3" />
+        <Setter Property="Background" Value="{DynamicResource Brush.Hover}" />
+    </Style>
+    <Style x:Key="BadgeText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Heading}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontSize" Value="11.5" />
+    </Style>
 
-    <!-- ==================== CORNER RADIUS ==================== -->
-    <!-- Skylearn radius scale adapted for desktop density: inputs/chips 8,
-         buttons 16 (ButtonRadius), cards 16 (queue rows stay compact;
-         the spec's 20px card radius is available as CardRadiusLarge for
-         hero/feature cards), pills + avatars fully round. -->
-    <CornerRadius x:Key="CardRadius">16</CornerRadius>
-    <CornerRadius x:Key="CardRadiusLarge">20</CornerRadius>
-    <CornerRadius x:Key="ControlRadius">8</CornerRadius>
-    <CornerRadius x:Key="ButtonRadius">16</CornerRadius>
-    <CornerRadius x:Key="PillRadius">999</CornerRadius>
-    <CornerRadius x:Key="AvatarRadius">999</CornerRadius>
-
-    <!-- ==================== TIMING (v0.7.15) ==================== -->
-    <!-- Operate doctrine: 150–250ms, motion conveys state only. -->
-    <Duration x:Key="FastFadeDuration">0:0:0.15</Duration>
-    <Duration x:Key="StateFadeDuration">0:0:0.2</Duration>
-
+    <!-- Status pill on the top bar -->
+    <Style x:Key="StatusPill" TargetType="Border">
+        <Setter Property="CornerRadius" Value="{StaticResource Corner.Pill}" />
+        <Setter Property="Padding" Value="12,4" />
+    </Style>
 </ResourceDictionary>

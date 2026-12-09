@@ -1,5 +1,5 @@
 using FluentAssertions;
-using PrintShopCompanion.Infrastructure.Backend;
+using PrintShopCompanion.Infrastructure.Connection;
 using PrintShopCompanion.Infrastructure.Storage;
 using Xunit;
 
@@ -12,7 +12,7 @@ namespace PrintShopCompanion.Infrastructure.Tests;
 ///   <item><see cref="LocalStorageLayout.ValidateJobId"/> — the job id
 ///   builds the local path; a traversal payload
 ///   (<c>..\..\evil</c>) must never reach Path.Combine.</item>
-///   <item><see cref="HttpPrintShopBackend.ValidateDownloadUrl"/> — the
+///   <item><see cref="CloudClient.ValidateDownloadUrl"/> — the
 ///   presigned URL rides in the dispatch payload; a hostile backend must
 ///   not be able to point the companion at <c>file:///</c>, <c>ftp://</c>,
 ///   <c>smb://</c> or relative URIs.</item>
@@ -66,7 +66,7 @@ public sealed class DownloadValidationTests
     [InlineData("http://127.0.0.1:3000/api/v1/files/abc")]  // dev/staging base URL
     public void ValidateDownloadUrl_accepts_http_and_https(string url)
     {
-        var act = () => HttpPrintShopBackend.ValidateDownloadUrl(new Uri(url));
+        var act = () => CloudClient.ValidateDownloadUrl(new Uri(url), "job-1");
         act.Should().NotThrow();
     }
 
@@ -77,7 +77,7 @@ public sealed class DownloadValidationTests
     [InlineData("file://localhost/etc/passwd")]
     public void ValidateDownloadUrl_rejects_non_http_schemes(string url)
     {
-        var act = () => HttpPrintShopBackend.ValidateDownloadUrl(new Uri(url));
+        var act = () => CloudClient.ValidateDownloadUrl(new Uri(url), "job-1");
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*http or https*");
     }
@@ -87,7 +87,7 @@ public sealed class DownloadValidationTests
     [InlineData("just-a-file-name.pdf")]
     public void ValidateDownloadUrl_rejects_relative_uris(string url)
     {
-        var act = () => HttpPrintShopBackend.ValidateDownloadUrl(new Uri(url, UriKind.Relative));
+        var act = () => CloudClient.ValidateDownloadUrl(new Uri(url, UriKind.Relative), "job-1");
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*not absolute*");
     }
@@ -95,7 +95,7 @@ public sealed class DownloadValidationTests
     [Fact]
     public void ValidateDownloadUrl_rejects_null()
     {
-        var act = () => HttpPrintShopBackend.ValidateDownloadUrl(null!);
+        var act = () => CloudClient.ValidateDownloadUrl(null!, "job-1");
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*missing*");
     }

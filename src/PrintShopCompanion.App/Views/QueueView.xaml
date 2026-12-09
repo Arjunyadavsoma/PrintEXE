@@ -1,0 +1,84 @@
+<UserControl x:Class="PrintShopCompanion.App.Views.QueueView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,4,0,10">
+            <TextBlock Style="{StaticResource Type.Heading}" Text="Print queue" VerticalAlignment="Center" />
+            <Button Style="{StaticResource Btn.Ghost}" Content="Refresh" Click="Reload_Click"
+                    Margin="16,4,0,0" MinWidth="96" />
+        </StackPanel>
+
+        <ListBox x:Name="JobList" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource Card}" Margin="0,0,0,10" Padding="14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Title}" Style="{StaticResource Type.Sub}"
+                                               Margin="0,0,10,0" TextTrimming="CharacterEllipsis" MaxWidth="380" />
+                                    <Border>
+                                        <Border.Style>
+                                            <Style TargetType="Border" BasedOn="{StaticResource Badge}">
+                                                <Setter Property="Background" Value="{DynamicResource Brush.Hover}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Status}" Value="ReportedPrinted">
+                                                        <Setter Property="Background" Value="{DynamicResource Brush.SuccessSoft}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Status}" Value="Printed">
+                                                        <Setter Property="Background" Value="{DynamicResource Brush.SuccessSoft}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Status}" Value="Failed">
+                                                        <Setter Property="Background" Value="{DynamicResource Brush.DangerSoft}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Status}" Value="UncertainSpooled">
+                                                        <Setter Property="Background" Value="{DynamicResource Brush.WarningSoft}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Status}" Value="OutcomeUnknown">
+                                                        <Setter Property="Background" Value="{DynamicResource Brush.WarningSoft}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Style="{StaticResource BadgeText}" Text="{Binding Badge}" />
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <TextBlock Style="{StaticResource Type.Mono}" Text="{Binding JobId}" Foreground="{DynamicResource Brush.TextMuted}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <TextBlock Style="{StaticResource Type.Muted}"
+                                               Text="{Binding QueuedAt, StringFormat=queued HH:mm, Mode=OneWay}" />
+                                    <TextBlock Style="{StaticResource Type.Muted}" Text=" · " />
+                                    <TextBlock Style="{StaticResource Type.Muted}" Text="{Binding LastError, TargetNullValue=''}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Vertical" VerticalAlignment="Center" MinWidth="150">
+                                <Button Style="{StaticResource Btn.Ghost}" Content="Resolve as printed"
+                                        Click="Resolve_Click" Tag="{Binding}" Margin="0,0,0,6"
+                                        Visibility="{Binding ShowResolve, Converter={StaticResource BoolToVis}}" />
+                                <Button Style="{StaticResource Btn.Ghost}" Content="Retry once"
+                                        Click="Retry_Click" Tag="{Binding}" Margin="0,0,0,6"
+                                        Visibility="{Binding ShowRetry, Converter={StaticResource BoolToVis}}" />
+                                <Button Style="{StaticResource Btn.Danger}" Content="Cancel"
+                                        Click="Cancel_Click" Tag="{Binding}"
+                                        Visibility="{Binding ShowCancel, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </Grid>
+</UserControl>

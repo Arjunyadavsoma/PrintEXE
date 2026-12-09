@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using PrintShopCompanion.Core.Contracts;
-using PrintShopCompanion.Infrastructure.Backend;
+using PrintShopCompanion.Infrastructure.Connection;
 using PrintShopCompanion.Core.Services;
 using Xunit;
 
@@ -82,7 +82,7 @@ public class PairingSecretSanitizerTests
 
     // ─────────── backend entry points send the CLEANED secret ───────────
 
-    private (HttpPrintShopBackend Backend, CapturingHandler Handler) MakeBackend(
+    private (CloudClient Backend, CapturingHandler Handler) MakeBackend(
         string responseBody, System.Net.HttpStatusCode status)
     {
         var handler = new CapturingHandler(responseBody, status);
@@ -95,7 +95,7 @@ public class PairingSecretSanitizerTests
             });
         var monitor = new FakeBackendOptionsMonitor(opts);
         var logger = Microsoft.Extensions.Logging.Abstractions
-            .NullLogger<HttpPrintShopBackend>.Instance;
+            .NullLogger<CloudClient>.Instance;
         // HERMETIC layout (Windows CI run 320 fix): PairWithDeviceTokenAsync
         // with a 200-OK stub SUCCEEDS and calls PersistDeviceTokenAsync — with
         // layout:null that wrote the REAL %AppData%\PrintShop\Companion\
@@ -112,7 +112,10 @@ public class PairingSecretSanitizerTests
                 }),
             legacyRootOverride: Path.Combine(root, "legacy"),
             rootOverride: root);
-        return (new HttpPrintShopBackend(http, monitor, logger, _authState, layout), handler);
+        var tokenStore = new PrintShopCompanion.Infrastructure.Storage.DeviceTokenStore(
+            layout, Microsoft.Extensions.Logging.Abstractions.NullLogger<PrintShopCompanion.Infrastructure.Storage.DeviceTokenStore>.Instance);
+        return (new CloudClient(http, monitor, _authState, tokenStore, layout,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<CloudClient>.Instance, "1.0.0-test"), handler);
     }
 
     private sealed class FakeBackendOptionsMonitor(
@@ -172,13 +175,13 @@ public class PairingSecretSanitizerTests
     public async Task PairWithDeviceTokenAsync_sends_a_dirty_token_as_a_clean_bearer()
     {
         var (backend, handler) = MakeBackend(
-            """{"success":true,"data":{"agentId":"97ac1cbf-9577-4989-8e1d-85b23caf01f3","online":true,"ts":"2026-11-29T12:00:00Z"}}""",
+            """{"success":true,"data":{"agentId":"97ac1cbf-9577-4989-8e1d-85b23caf01f3","shopId":"6f1c2e00-0000-4000-8000-000000000001","shopName":"QuickPrint","isEnabled":true,"presence":"fresh","lastSeenAt":"2026-11-29T12:00:00Z","machineId":null,"appVersion":"1.0.0"}}""",
             System.Net.HttpStatusCode.OK);
         var dirty = " " + ValidToken[..36] + "\n" + ValidToken[36..] + " ";
 
         // Non-Windows test host: DPAPI persistence fails internally and is
         // logged as non-fatal — pairing itself must still succeed.
-        var act = () => backend.PairWithDeviceTokenAsync(dirty);
+        var act = () => backend.PairWithDeviceTokenAsync(dirty, "My-PC");
         await act.Should().NotThrowAsync("a messy paste is cleaned, not rejected");
 
         handler.LastRequest.Should().NotBeNull();

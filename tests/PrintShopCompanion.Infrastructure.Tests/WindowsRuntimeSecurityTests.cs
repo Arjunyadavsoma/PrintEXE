@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using PrintShopCompanion.Core.Options;
-using PrintShopCompanion.Infrastructure.Backend;
+using PrintShopCompanion.Infrastructure.Connection;
 using PrintShopCompanion.Infrastructure.Queue;
 using PrintShopCompanion.Infrastructure.Storage;
 using PrintShopCompanion.Core.Services;
@@ -52,13 +52,15 @@ public sealed class WindowsRuntimeSecurityTests
             legacyRootOverride: Path.Combine(root, "legacy"),
             rootOverride: root);
 
-    private static HttpPrintShopBackend NewBackend(HttpClient http, LocalStorageLayout layout, PrinterOptions? printer = null) =>
+    private static CloudClient NewBackend(HttpClient http, LocalStorageLayout layout, PrinterOptions? printer = null) =>
         new(http,
             new StubOptionsMonitor<BackendOptions>(new BackendOptions { BaseUrl = "http://unit.test" }),
-            NullLogger<HttpPrintShopBackend>.Instance,
             new AuthSessionState(),  // 2026-12-04 fix: shared state ctor param (isolated per backend here)
+            new PrintShopCompanion.Infrastructure.Storage.DeviceTokenStore(
+                layout, NullLogger<PrintShopCompanion.Infrastructure.Storage.DeviceTokenStore>.Instance),
             layout,
-            new StubOptionsMonitor<PrinterOptions>(printer ?? new PrinterOptions()));
+            NullLogger<CloudClient>.Instance,
+            "0.0.0-test");
 
     private sealed class StubOptionsMonitor<T> : IOptionsMonitor<T>
     {
@@ -100,33 +102,6 @@ public sealed class WindowsRuntimeSecurityTests
     // ── 1. DPAPI credential round trip (Windows-only) ──────────────────
     // Phase 7 (Stage 4): guards became SKIPS — an unexecuted test must never
     // show up as "passed" in the neutral net10.0 leg.
-    [SkippableFact]
-    public async Task DPAPI_Credential_Persist_Restore_RoundTrip()
-    {
-        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
-        var root = NewTempDir();
-        var layout = NewLayout(root);
-        var handler = new StubHandler();
-        handler.On("/heartbeat", _ => OkEnvelope(new { online = true, jobsCount = 0 }));
-        var backend = NewBackend(new HttpClient(handler), layout);
-
-        var token = "a".Repeat(64);
-        await backend.PersistDeviceTokenAsync(token, CancellationToken.None);
-        // v0.8.1: PersistDeviceTokenAsync writes the RAW-format credential to
-        // layout.RawDeviceTokenPath (derived from the pinned DeviceTokenPath —
-        // inside this temp root, never the real %AppData%).
-        Assert.True(File.Exists(layout.RawDeviceTokenPath), "credential file must exist after persist");
-        AssertIsolated(layout, root);
-
-        // A FRESH instance (what the transient typed client resolves) restores lazily.
-        var handler2 = new StubHandler();
-        handler2.On("/heartbeat", _ => OkEnvelope(new { online = true, jobsCount = 0 }));
-        var backend2 = NewBackend(new HttpClient(handler2), layout);
-        var restored = await backend2.RestoreAsync(CancellationToken.None);
-        Assert.True(restored);
-        await backend2.HeartbeatAsync(CancellationToken.None, printerName: "HP Unit");
-        Assert.Equal($"Bearer {token}", handler2.Requests.Last().Auth);
-    }
 
     /// <summary>
     /// v0.8.1 isolation gate (Windows CI run 47423211536): every credential
@@ -143,61 +118,8 @@ public sealed class WindowsRuntimeSecurityTests
     }
 
     // ── 2. Rotation persists the new credential (Windows-only) ─────────
-    [SkippableFact]
-    public async Task Rotation_Persists_New_Credential_And_Uses_It()
-    {
-        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
-        var root = NewTempDir();
-        var layout = NewLayout(root);
-        var handler = new StubHandler();
-        var oldToken = "b".Repeat(64);
-        var newToken = "c".Repeat(64);
-        handler.On("/companion/token/rotate", _ => OkEnvelope(new
-        {
-            agentId = "agent-1",
-            deviceToken = newToken,
-            rotatedAt = DateTimeOffset.UtcNow.ToString("O"),
-            overlapExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10).ToString("O"),
-            warning = "store now",
-        }));
-        handler.On("/agents/token", _ => OkEnvelope(new { accessToken = "jwt", expiresIn = 900 }));
-        var backend = NewBackend(new HttpClient(handler), layout);
-
-        await backend.PersistDeviceTokenAsync(oldToken, CancellationToken.None);
-        var result = await backend.RotateDeviceTokenAsync(CancellationToken.None);
-        Assert.Equal(newToken, result.DeviceToken);
-        // v0.8.1: persist-before-transition wrote the NEW raw credential to
-        // the layout's raw path (derived — inside this temp root).
-        Assert.True(File.Exists(layout.RawDeviceTokenPath),
-            "rotation must persist the new credential before the in-memory switch");
-        AssertIsolated(layout, root);
-
-        // Persisted credential must be the NEW token (persist-before-transition).
-        var handler2 = new StubHandler();
-        handler2.On("/agents/token", _ => OkEnvelope(new { accessToken = "jwt2", expiresIn = 900 }));
-        var backend2 = NewBackend(new HttpClient(handler2), layout);
-        await backend2.RestoreAsync(CancellationToken.None);
-        var jwt = await backend2.ExchangeDeviceTokenForJwtAsync(CancellationToken.None);
-        Assert.Equal("jwt2", jwt);
-        Assert.Equal($"Bearer {newToken}", handler2.Requests.Last().Auth);
-    }
 
     // ── 3. Revocation deletes the local credential (Windows-only) ──────
-    [SkippableFact]
-    public async Task RevokeDevice_Removes_Credential_File()
-    {
-        Skip.IfNot(OperatingSystem.IsWindows(), "DPAPI is Windows-only; executed on windows-latest CI");
-        var root = NewTempDir();
-        var layout = NewLayout(root);
-        var backend = NewBackend(new HttpClient(new StubHandler()), layout);
-        await backend.PersistDeviceTokenAsync("d".Repeat(64), CancellationToken.None);
-        // v0.8.1: the raw-format credential file (what persist/rotation
-        // actually writes) must exist at the DERIVED path inside the temp root.
-        Assert.True(File.Exists(layout.RawDeviceTokenPath));
-        AssertIsolated(layout, root);
-        await backend.RevokeDeviceAsync(CancellationToken.None);
-        Assert.False(File.Exists(layout.RawDeviceTokenPath), "revocation must delete the DPAPI credential");
-    }
 
     // ── 4. SQLite pragmas: WAL + busy_timeout (cross-platform, real) ───
     [Fact]

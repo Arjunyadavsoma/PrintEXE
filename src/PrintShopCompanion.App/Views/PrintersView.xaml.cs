@@ -2,59 +2,43 @@ namespace PrintShopCompanion.App.Views;
 
 using System.Windows;
 using System.Windows.Controls;
+using Microsoft.Extensions.DependencyInjection;
+using PrintShopCompanion.App;
 using PrintShopCompanion.App.ViewModels;
-using PrintShopCompanion.Infrastructure.Printers;
+using PrintShopCompanion.Core.Models;
 
 public partial class PrintersView : UserControl
 {
     private readonly PrintersViewModel _vm;
-    private SpoolerChangeWatcher? _watcher;
 
-    public PrintersView(PrintersViewModel vm)
+    public PrintersView()
     {
         InitializeComponent();
-        _vm = vm;
-        DataContext = vm;
-        Loaded += OnLoaded;
-        Unloaded += OnUnloaded;
-    }
-
-    private void OnLoaded(object sender, RoutedEventArgs e)
-    {
-        _vm.Refresh();
-
-        // v0.7.17: spooler change notifications keep the list current without
-        // a manual refresh (technique adapted from QZ Tray's connections
-        // watchdog — docs/research/OPEN_SOURCE_FEATURE_EVIDENCE_MATRIX.md A5).
-        // Constructed without a logger: the view layer owns it transiently and
-        // diagnostics of watcher failures land in the spooler surface itself.
-        if (_watcher is null)
+        _vm = App.Services.GetRequiredService<PrintersViewModel>();
+        PrinterList.ItemsSource = _vm.Inventory;
+        _vm.PropertyChanged += (_, _) => Dispatcher.Invoke(() =>
         {
-            _watcher = new SpoolerChangeWatcher();
-            _watcher.PrintersChanged += _ => Dispatcher.BeginInvoke(() =>
-            {
-                // Refresh on the UI thread; refresh preserves selection.
-                _vm.RefreshFromSpoolerChange();
-            });
-            _watcher.Start();
-        }
+            TestPrintMessage.Text = _vm.TestPrintMessage ?? "";
+            TestPrintMessage.Foreground = _vm.TestPrintConfirmed
+                ? FindResource("Brush.Success") as System.Windows.Media.Brush
+                : FindResource("Brush.Text") as System.Windows.Media.Brush;
+            TestPrintButton.IsEnabled = !_vm.Busy;
+        });
+        Loaded += async (_, _) => await _vm.ReloadAsync();
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    private async void Reload_Click(object sender, RoutedEventArgs e) => await _vm.ReloadAsync();
+
+    private void Select_Click(object sender, RoutedEventArgs e)
     {
-        // Stop the watcher when leaving the page (background thread + OS
-        // handle should not outlive the view); re-created on next load.
-        _watcher?.Dispose();
-        _watcher = null;
+        if (sender is FrameworkElement { Tag: PrinterInfo printer }) _vm.SelectPrinter(printer);
     }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e) => _vm.Refresh();
-    private async void TestPrint_Click(object sender, RoutedEventArgs e)
+    private async void TestOne_Click(object sender, RoutedEventArgs e)
     {
-        if (_vm.Selected != null)
-        {
-            await _vm.TestPrintAsync();
-            StatusText.Text = _vm.TestStatus;
-        }
+        if (sender is FrameworkElement { Tag: PrinterInfo printer }) await _vm.TestPrintAsync(printer);
+        else await _vm.TestPrintAsync(null);
     }
+
+    private async void TestPrint_Click(object sender, RoutedEventArgs e) => await _vm.TestPrintAsync(null);
 }
